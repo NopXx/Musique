@@ -6,6 +6,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::activity;
+use crate::history;
 use crate::lastfm;
 use crate::state::{AppState, PendingScrobble};
 
@@ -59,33 +61,38 @@ pub fn start(app: AppHandle) {
             };
 
             let connected = settings.lastfm.is_connected();
-            let enabled = settings.lastfm.enabled && connected;
+            // The per-source toggles in the Last.fm tab decide what reaches
+            // Last.fm; the scrobble moment itself still counts everywhere else.
+            let enabled = settings.lastfm.enabled && connected && settings.scrobbles(&track.source);
+            // Last.fm gets the edited metadata.
+            let edited = history::apply(&track);
             let has_artist = !track.artist.trim().is_empty();
 
             if enabled && track.playing && !now_playing_sent && has_artist {
                 now_playing_sent = true;
-                let _ = lastfm::update_now_playing(&state.http, &settings, &track).await;
+                let _ = lastfm::update_now_playing(&state.http, &settings, &edited).await;
             }
 
             if track.playing
                 && !scrobbled
                 && has_artist
-                && track.duration > settings.scrobble.min_seconds as f64
-                && percent >= settings.scrobble.percent as f64
+                && track.duration > settings.scrobble.min_seconds.max(1) as f64
+                && percent >= settings.scrobble.percent.max(1) as f64
             {
                 scrobbled = true;
+                activity::scrobbled(&app, &track);
                 if enabled {
-                    match lastfm::scrobble(&state.http, &settings, &track, start_ts).await {
+                    match lastfm::scrobble(&state.http, &settings, &edited, start_ts).await {
                         Ok(()) => {
                             state.status.lock().unwrap().error = None;
                         }
                         Err(error) => {
                             state.status.lock().unwrap().error = Some(error);
                             state.push_pending(PendingScrobble {
-                                artist: track.artist.clone(),
-                                track: track.title.clone(),
-                                album: track.album.clone(),
-                                duration: track.duration,
+                                artist: edited.artist.clone(),
+                                track: edited.title.clone(),
+                                album: edited.album.clone(),
+                                duration: edited.duration,
                                 timestamp: start_ts,
                             });
                         }

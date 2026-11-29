@@ -58,18 +58,19 @@ Last updated: 2026-11-28
 
 ## Verification
 
-- `cargo test`: **18 / 18 passed** (`apple_lyrics`, `artwork`, `audio`, `lastfm`, `lyrics`, `smtc`)
+- `cargo test`: **52 / 52 passed**
 - `cargo build`: ผ่าน (exit 0, ไม่มี warning)
 
 ---
 
 ## Remaining / Backlog (Not Yet Ported)
 
-- [ ] **Listening History (SQLite)** & **Edit Metadata Rules** (ปุ่มดินสอใน mini player)
+- [x] **Listening History (SQLite)** & **Edit Metadata Rules** (ปุ่มดินสอใน mini player / กด `E`) — `history.db` schema เดียวกับ macOS
 - [x] **Source Switcher** (สลับหลาย SMTC session พร้อมกัน)
 - [x] **Desktop Player โหมดอื่น ๆ** (Glass Bar + waveform จาก WASAPI loopback, Artwork Card, Fullscreen Mode) — เลือกใน Settings → Player style หรือเมนู tray; Fullscreen กด `F` / ปุ่มใน Classic / เมนู tray
-- [ ] **Launch at login** (Windows Startup)
-- [ ] **Notifications** & **Webhooks**
-- [ ] **Auto-update checker** (GitHub Releases)
-- [ ] **Thai Localization (L10n)**
+- [x] **Launch at login** (HKCU Run key, เปิดแบบซ่อนใน tray)
+- [x] **Notifications** (Windows toast) & **Webhooks** (payload แบบ Music-Scrobbler + heartbeat)
+- [x] **Auto-update checker** (GitHub Releases — รอ release ที่มีไฟล์ `-setup.exe` สำหรับ Windows)
+- [x] **Thai Localization (L10n)** — Settings, tray menu, ข้อความใน player
 - [ ] **Release & Packaging**: อัปเดต `README.md` หลัก, ลบไฟล์ session ชั่วคราว `musique-port`, และ build `--release` / installer (`nsis`, `msi`)
+- [x] **Settings ครบ 12 เมนูแบบ macOS**: ทั่วไป, แหล่งเพลง (+ Web Scrobbler receiver), Last.fm, Scrobble, การแจ้งเตือน, Webhooks, Tray (แทน menu bar — ข้อความ / Dynamic Island วางทับ taskbar หรือข้อความตอนชี้ไอคอน), Mini Player, หน้าจอพัก (แทน Lock Screen — player เต็มจอเมื่อไม่ได้ใช้เครื่อง + นาฬิกา), Edit Rules, ประวัติ, Debug server

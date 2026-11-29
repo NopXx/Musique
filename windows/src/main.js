@@ -46,10 +46,15 @@ const sideLyricsBtn = $("sideLyricsBtn");
 const styleBtn = $("styleBtn");
 const styleIcon = $("styleIcon");
 const fsLyricsBtn = $("fsLyricsBtn");
+const artStageEl = $("artStage");
 
 // The fullscreen player is this same page in a second window.
+// The taskbar popover: always the classic card, sized and placed by Rust.
+const WINDOW_LABEL = tauri?.window?.getCurrentWindow?.().label || "main";
+const IS_POPOVER = WINDOW_LABEL === "popover";
+
 const IS_FULLSCREEN =
-  (tauri?.window?.getCurrentWindow?.().label === "fullscreen") ||
+  (tauri?.window?.getCurrentWindow?.().label || "").startsWith("fullscreen") ||
   new URLSearchParams(location.search).get("view") === "fullscreen";
 
 const PLAY_ICON = '<path d="M7.5 4.8 19.5 12 7.5 19.2V4.8Z" fill="currentColor"/>';
@@ -90,6 +95,8 @@ const state = {
   artworkResult: null,
   lyricsLoading: false,
   idleCloseTimer: null,
+  // The app settings this page reads (mini player + fullscreen options).
+  settings: null,
 };
 
 const INTERLUDE_GAP = 5.0;
@@ -151,12 +158,20 @@ function snapClock(position) {
   state.driftWindow = [];
 }
 
+/// Mini Player › Display info: artist, album, or "artist — album".
 function formatMeta(track) {
   const artist = (track.artist || "").trim();
   const album = (track.album || "").trim();
+  const mode = IS_FULLSCREEN
+    ? state.settings?.lockscreen?.show_album === false ? "artist" : "artist_album"
+    : state.settings?.miniplayer?.meta_display || "artist_album";
+  if (mode === "artist") return artist || album || tr("ไม่ทราบศิลปิน", "Unknown artist");
+  if (mode === "album") return album || artist || tr("ไม่ทราบศิลปิน", "Unknown artist");
   if (artist && album) return `${artist} — ${album}`;
-  return artist || album || "Unknown artist";
+  return artist || album || tr("ไม่ทราบศิลปิน", "Unknown artist");
 }
+
+const tr = (th, en) => (state.settings?.language === "th" ? th : en);
 
 /* ── artwork / palette ───────────────────────────────────── */
 
@@ -195,6 +210,20 @@ function artworkCovered() {
 function applyMotionVideo() {
   const result = state.artworkResult;
   if (!result) return;
+  // Mini Player › Animated artwork: off, the square clip only, or full (the
+  // tall clip too). Fullscreen follows its own "use animated artwork".
+  const mode = IS_FULLSCREEN
+    ? state.settings?.lockscreen?.animated_artwork === false ? "off" : "art"
+    : state.settings?.miniplayer?.animation || "full";
+  if (mode === "off") {
+    clearMotionVideo();
+    return;
+  }
+  if (mode === "art") {
+    if (result.animation_url) setMotionVideo(result.animation_url);
+    else clearMotionVideo();
+    return;
+  }
   const tall = !IS_FULLSCREEN && state.style === "classic";
   const url = tall
     ? result.animation_tall_url || result.animation_url
@@ -417,10 +446,10 @@ function showIdle() {
     clearTimeout(state.idleCloseTimer);
     state.idleCloseTimer = setTimeout(() => invoke("toggle_fullscreen"), 3000);
   }
-  titleEl.textContent = "Nothing playing";
-  artistEl.textContent = "Start something in Spotify, a browser, or any player";
-  lyricsTitleEl.textContent = "Nothing playing";
-  lyricsArtistEl.textContent = "Start playing music";
+  titleEl.textContent = tr("ยังไม่ได้เล่นเพลง", "Nothing playing");
+  artistEl.textContent = tr("เปิดเพลงใน Spotify, เบราว์เซอร์ หรือแอปใดก็ได้", "Start something in Spotify, a browser, or any player");
+  lyricsTitleEl.textContent = tr("ยังไม่ได้เล่นเพลง", "Nothing playing");
+  lyricsArtistEl.textContent = tr("เริ่มเล่นเพลง", "Start playing music");
   sourcePillEl.hidden = true;
   clearMotionVideo();
   setArtwork(null);
@@ -868,7 +897,7 @@ function layoutSize() {
 }
 
 async function resizeToLayout() {
-  if (IS_FULLSCREEN || !tauri) return;
+  if (IS_FULLSCREEN || IS_POPOVER || !tauri) return;
   const [width, height] = layoutSize();
   try {
     const grewLeft = await invoke("resize_main", { width, height });
@@ -879,6 +908,7 @@ async function resizeToLayout() {
 }
 
 function applyStyle(style) {
+  if (IS_POPOVER) style = "classic";
   if (!["classic", "card", "compact"].includes(style)) style = "classic";
   const changed = style !== state.style;
   state.style = style;
@@ -919,12 +949,137 @@ function setHasLyrics(has) {
   fsLyricsBtn.hidden = !has;
 }
 
+/* ── settings that shape the player ──────────────────────── */
+
+function applyPlayerSettings(settings) {
+  if (!settings) return;
+  const previous = state.settings;
+  state.settings = settings;
+  const mp = settings.miniplayer || {};
+  const ls = settings.lockscreen || {};
+  const body = document.body;
+
+  // Classic › Artwork style: centered artwork card, or full-bleed.
+  body.classList.toggle("art-centered", !IS_FULLSCREEN && mp.artwork_style === "classic");
+
+  // A click on the artwork can't also drag the window, so when clicking
+  // opens fullscreen the cover stops being a drag handle.
+  const clickOpens = !IS_FULLSCREEN && !!mp.animation_fullscreen;
+  body.classList.toggle("art-opens-fullscreen", clickOpens);
+  for (const el of [artStageEl, artworkEl, artworkVideoEl, artPlaceholder]) {
+    if (clickOpens) el.removeAttribute("data-tauri-drag-region");
+    else el.setAttribute("data-tauri-drag-region", "");
+  }
+
+  if (IS_FULLSCREEN) {
+    const root = document.documentElement.style;
+    root.setProperty("--fs-blur", `${Math.round(((ls.background_blur ?? 60) / 100) * 140)}px`);
+    root.setProperty("--fs-pad", `${ls.padding ?? 32}px`);
+    root.setProperty("--clock-size", `${ls.clock_size || 96}px`);
+    body.classList.toggle("fs-no-progress", ls.show_progress === false);
+    body.classList.toggle("fs-clock-on", ls.clock !== false);
+    updateClock();
+  }
+
+  const animationChanged =
+    !previous ||
+    previous.miniplayer?.animation !== mp.animation ||
+    previous.lockscreen?.animated_artwork !== ls.animated_artwork;
+  if (animationChanged) applyMotionVideo();
+  if (state.track) {
+    artistEl.textContent = formatMeta(state.track);
+    lyricsArtistEl.textContent = formatMeta(state.track);
+  } else if (previous) {
+    showIdle();
+  }
+}
+
+/* ── fullscreen clock (Lock Screen › Clock) ─────────────── */
+
+function updateClock() {
+  if (!IS_FULLSCREEN) return;
+  const ls = state.settings?.lockscreen || {};
+  const locale = state.settings?.language === "en" ? "en-US" : "th-TH";
+  const now = new Date();
+  let time;
+  if (ls.clock_format === "24h") {
+    time = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  } else if (ls.clock_format === "12h") {
+    time = `${now.getHours() % 12 || 12}:${String(now.getMinutes()).padStart(2, "0")}`;
+  } else {
+    time = now.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+  }
+  const style = ls.clock_date_style || "full";
+  const date =
+    style === "off"
+      ? ""
+      : now.toLocaleDateString(locale, style === "short"
+          ? { weekday: "short", day: "numeric", month: "short" }
+          : { weekday: "long", day: "numeric", month: "long" });
+  $("fsTime").textContent = time;
+  $("fsDate").textContent = date;
+  $("fsDate").hidden = !date;
+}
+
+/* ── Edit Track Info ─────────────────────────────────────── */
+
+const editOverlay = $("editOverlay");
+
+function openEdit() {
+  if (!state.track || IS_FULLSCREEN) return;
+  $("editTrack").value = state.track.title || "";
+  $("editArtist").value = state.track.artist || "";
+  $("editAlbum").value = state.track.album || "";
+  $("editTitle").textContent = tr("แก้ข้อมูลเพลง", "Edit Track Info");
+  $("editCancel").textContent = tr("ยกเลิก", "Cancel");
+  $("editSave").textContent = tr("บันทึก", "Save");
+  const raw = state.track.raw || state.track;
+  $("editNote").textContent = tr(
+    `ค่าเหล่านี้จะใช้ทุกครั้งที่เล่น "${raw.artist} — ${raw.title}"`,
+    `These values will apply every time "${raw.artist} — ${raw.title}" plays`,
+  );
+  for (const label of editOverlay.querySelectorAll("[data-i18n]")) {
+    const key = label.dataset.i18n;
+    label.textContent = { track: tr("เพลง", "Track"), artist: tr("ศิลปิน", "Artist"), album: tr("อัลบั้ม", "Album") }[key];
+  }
+  updateEditSave();
+  editOverlay.hidden = false;
+  $("editTrack").focus();
+}
+
+function closeEdit() {
+  editOverlay.hidden = true;
+}
+
+function updateEditSave() {
+  $("editSave").disabled = !$("editTrack").value.trim() || !$("editArtist").value.trim();
+}
+
+editOverlay.addEventListener("input", updateEditSave);
+$("editCancel").addEventListener("click", closeEdit);
+editOverlay.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await invoke("edit_current_track", {
+      title: $("editTrack").value,
+      artist: $("editArtist").value,
+      album: $("editAlbum").value,
+    });
+    closeEdit();
+  } catch (error) {
+    $("editNote").textContent = String(error);
+  }
+});
+
 /* ── waveform (glass bar) ────────────────────────────────── */
 
 let audioActive = null;
 
 /// System audio is captured only while the glass bar is on screen.
 function updateAudioCapture() {
+  // Only the desktop player owns this switch; the popover and fullscreen
+  // windows switching it off would silence the glass bar's waveform.
+  if (WINDOW_LABEL !== "main") return;
   const active = !IS_FULLSCREEN && state.style === "compact" && !document.hidden;
   if (active === audioActive) return;
   audioActive = active;
@@ -1090,11 +1245,18 @@ barCoverEl.addEventListener("click", () => {
 });
 collapseArtBtn.addEventListener("click", () => setArtExpanded(false));
 $("fullscreenBtn").addEventListener("click", () => invoke("toggle_fullscreen"));
+$("editBtn").addEventListener("click", openEdit);
+artStageEl.addEventListener("click", (event) => {
+  if (event.target.closest("button")) return;
+  if (!IS_FULLSCREEN && state.settings?.miniplayer?.animation_fullscreen && state.track) {
+    invoke("toggle_fullscreen");
+  }
+});
 $("fsCloseBtn").addEventListener("click", () => invoke("toggle_fullscreen"));
 document.addEventListener("visibilitychange", updateAudioCapture);
 sourceBtn.addEventListener("click", toggleSourceMenu);
 sourcePillEl.addEventListener("click", toggleSourceMenu);
-$("hideBtn").addEventListener("click", () => invoke("hide_window", { label: "main" }));
+$("hideBtn").addEventListener("click", () => invoke("hide_window", { label: WINDOW_LABEL }));
 $("settingsBtn").addEventListener("click", () => invoke("open_settings"));
 $("quitBtn").addEventListener("click", () => invoke("quit_app"));
 resyncBtn.addEventListener("click", resyncLyrics);
@@ -1119,6 +1281,10 @@ barEl.addEventListener("pointerdown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
+  if (!editOverlay.hidden) {
+    if (event.key === "Escape") closeEdit();
+    return;
+  }
   if (event.target instanceof HTMLInputElement) return;
   switch (event.key) {
     case " ":
@@ -1143,10 +1309,15 @@ document.addEventListener("keydown", (event) => {
     case "F":
       invoke("toggle_fullscreen");
       break;
+    case "e":
+    case "E":
+      event.preventDefault();
+      openEdit();
+      break;
     case "Escape":
       if (state.sourceMenuOpen) closeSourceMenu();
       else if (IS_FULLSCREEN) invoke("toggle_fullscreen");
-      else invoke("hide_window", { label: "main" });
+      else invoke("hide_window", { label: WINDOW_LABEL });
       break;
     default:
       break;
@@ -1160,6 +1331,7 @@ document.addEventListener("contextmenu", (event) => event.preventDefault());
 async function start() {
   const settings = await invoke("get_settings").catch(() => null);
   state.style = "";
+  applyPlayerSettings(settings);
   applyStyle(settings?.ui?.desktop_style || "classic");
   if (settings) {
     state.lyricsVisible = IS_FULLSCREEN
@@ -1236,9 +1408,11 @@ async function start() {
 
   await listen("status", (event) => applyStatus(event.payload));
   await listen("desktop-style", (event) => {
-    if (!IS_FULLSCREEN) applyStyle(String(event.payload || "classic"));
+    if (!IS_FULLSCREEN && !IS_POPOVER) applyStyle(String(event.payload || "classic"));
   });
   await listen("audio-levels", (event) => renderWave(event.payload || []));
+  await listen("settings-changed", (event) => applyPlayerSettings(event.payload));
+  if (IS_FULLSCREEN) setInterval(updateClock, 1000);
   await listen("toggle-lyrics", () => toggleLyrics());
   await listen("lyrics-refresh", (event) => {
     state.offsetMs = Number(event.payload) || 0;

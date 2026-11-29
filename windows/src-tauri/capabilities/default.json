@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capabilities for the Musique mini player and settings windows.",
-  "windows": ["main", "settings", "fullscreen"],
+  "windows": ["main", "settings", "fullscreen*", "taskbar", "popover"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

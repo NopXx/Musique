@@ -1,10 +1,14 @@
 //! Windows System Media Transport Controls (SMTC).
 //!
 //! Anything that publishes to the Windows media overlay — Spotify, browsers,
-//! the new Media Player, TIDAL, VLC — shows up here. That replaces the macOS
-//! ScriptingBridge + Web Scrobbler receiver with one source.
+//! the new Media Player, TIDAL, VLC — shows up here. It stands in for the macOS
+//! ScriptingBridge sources; the Web Scrobbler receiver (`webscrobbler.rs`) is
+//! one more candidate. The poll loop applies the per-source follow toggles and
+//! the priority setting to pick what is "now playing".
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use serde::Serialize;
@@ -19,7 +23,9 @@ use windows::Media::Control::{
 use windows::Storage::Streams::{DataReader, IInputStream};
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
+use crate::settings::{source_group, Settings};
 use crate::state::{AppState, Track};
+use crate::webscrobbler;
 
 const TICKS_PER_SECOND: f64 = 10_000_000.0;
 /// Windows FILETIME epoch (1601-01-01) to Unix epoch (1970-01-01) in 100ns ticks.
@@ -76,29 +82,259 @@ fn init_com() {
     }
 }
 
+/// The source shown as "now playing" by the poll loop (`source_id`, or
+/// `webscrobbler::SOURCE_ID`). Transport commands follow it in Auto mode.
+static CHOSEN: Mutex<Option<String>> = Mutex::new(None);
+/// Set once by `start()` so `list_sources()` can read the follow toggles.
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// One source that could be "now playing", as seen by the source-choice rules.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Candidate {
+    pub source_id: String,
+    /// Friendly name ("Spotify", "Chrome", "Web Scrobbler"), for `source_group`.
+    pub source: String,
+    pub playing: bool,
+}
+
+/// Picks the candidate to show. Pure so it can be tested.
+///
+/// 1. A pinned source wins while it still has a track.
+/// 2. Pool = playing candidates, or all of them if none plays; a pool of one wins.
+/// 3. The source that most recently started playing.
+/// 4. The `sources.priority` group (Windows' current session breaks ties inside it).
+/// 5. Windows' current session, else the first candidate.
+pub(crate) fn choose_candidate(
+    candidates: &[Candidate],
+    pinned: Option<&str>,
+    last_started: Option<&str>,
+    current_session_id: Option<&str>,
+    priority: &str,
+) -> Option<usize> {
+    if candidates.is_empty() {
+        return None;
+    }
+    if let Some(pin) = pinned.map(str::trim).filter(|p| !p.is_empty()) {
+        if let Some(i) = candidates
+            .iter()
+            .position(|c| c.source_id.eq_ignore_ascii_case(pin))
+        {
+            return Some(i);
+        }
+    }
+
+    let playing: Vec<usize> = (0..candidates.len())
+        .filter(|&i| candidates[i].playing)
+        .collect();
+    let pool: Vec<usize> = if playing.is_empty() {
+        (0..candidates.len()).collect()
+    } else {
+        playing
+    };
+    if pool.len() == 1 {
+        return Some(pool[0]);
+    }
+
+    let find_id = |set: &[usize], id: Option<&str>| -> Option<usize> {
+        let id = id.filter(|s| !s.is_empty())?;
+        set.iter()
+            .copied()
+            .find(|&i| candidates[i].source_id.eq_ignore_ascii_case(id))
+    };
+
+    if let Some(i) = find_id(&pool, last_started) {
+        return Some(i);
+    }
+
+    let preferred: Vec<usize> = pool
+        .iter()
+        .copied()
+        .filter(|&i| source_group(&candidates[i].source) == priority)
+        .collect();
+    let narrowed = if preferred.is_empty() { &pool } else { &preferred };
+    find_id(narrowed, current_session_id).or(Some(narrowed[0]))
+}
+
+/// Tracks which source most recently went not-playing → playing. Several
+/// starting in the same poll (e.g. at launch) say nothing, so it is cleared.
+/// `previous` maps lower-cased source ids to their last playing state.
+pub(crate) fn update_last_started(
+    previous: &mut HashMap<String, bool>,
+    candidates: &[Candidate],
+    last_started: &mut Option<String>,
+) {
+    let started: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|c| c.playing && previous.get(&c.source_id.to_lowercase()) != Some(&true))
+        .collect();
+    match started.len() {
+        0 => {}
+        1 => *last_started = Some(started[0].source_id.clone()),
+        _ => *last_started = None,
+    }
+    *previous = candidates
+        .iter()
+        .map(|c| (c.source_id.to_lowercase(), c.playing))
+        .collect();
+}
+
+fn is_web_source(id: &str) -> bool {
+    id.eq_ignore_ascii_case(webscrobbler::SOURCE_ID)
+}
+
+fn session_id(session: &GlobalSystemMediaTransportControlsSession) -> String {
+    session
+        .SourceAppUserModelId()
+        .map(|s| s.to_string())
+        .unwrap_or_default()
+}
+
+fn session_playing(session: &GlobalSystemMediaTransportControlsSession) -> bool {
+    session
+        .GetPlaybackInfo()
+        .ok()
+        .and_then(|info| info.PlaybackStatus().ok())
+        .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+        .unwrap_or(false)
+}
+
+enum Origin {
+    Smtc(
+        GlobalSystemMediaTransportControlsSession,
+        GlobalSystemMediaTransportControlsSessionMediaProperties,
+    ),
+    Web(webscrobbler::WebSnapshot),
+}
+
+/// Followed SMTC sessions with a title, plus the Web Scrobbler snapshot when
+/// that source is enabled and has a track. Also returns Windows' current session id.
+fn gather_candidates(
+    manager: Option<&GlobalSystemMediaTransportControlsSessionManager>,
+    settings: &Settings,
+) -> (Vec<Candidate>, Vec<Origin>, Option<String>) {
+    let mut candidates = Vec::new();
+    let mut origins = Vec::new();
+    let mut current_id = None;
+
+    if let Some(mgr) = manager {
+        current_id = mgr
+            .GetCurrentSession()
+            .ok()
+            .map(|s| session_id(&s))
+            .filter(|s| !s.is_empty());
+        if let Ok(sessions) = mgr.GetSessions() {
+            let count = sessions.Size().unwrap_or(0);
+            for i in 0..count {
+                let Ok(session) = sessions.GetAt(i) else {
+                    continue;
+                };
+                let source_id = session_id(&session);
+                let source = friendly_source(&source_id);
+                if !settings.follows(&source) {
+                    continue;
+                }
+                let Some(props) = session
+                    .TryGetMediaPropertiesAsync()
+                    .ok()
+                    .and_then(|o| o.get().ok())
+                else {
+                    continue;
+                };
+                let has_title = props
+                    .Title()
+                    .map(|t| !t.to_string().trim().is_empty())
+                    .unwrap_or(false);
+                if !has_title {
+                    continue;
+                }
+                candidates.push(Candidate {
+                    playing: session_playing(&session),
+                    source_id,
+                    source,
+                });
+                origins.push(Origin::Smtc(session, props));
+            }
+        }
+    }
+
+    if settings.sources.web_scrobbler_enabled {
+        if let Some(snap) = webscrobbler::snapshot_full() {
+            candidates.push(Candidate {
+                source_id: webscrobbler::SOURCE_ID.to_string(),
+                source: webscrobbler::SOURCE_NAME.to_string(),
+                playing: snap.playing,
+            });
+            origins.push(Origin::Web(snap));
+        }
+    }
+
+    (candidates, origins, current_id)
+}
+
 pub fn start(app: AppHandle) {
+    let _ = APP.set(app.clone());
     std::thread::spawn(move || {
         init_com();
         let mut manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
+        let mut last_manager_attempt: Option<Instant> = None;
         let mut last_key = String::new();
         let mut had_track = false;
         let mut tracker = TimelineTracker::default();
+        let mut tracker_source = String::new();
+        let mut previous_playing: HashMap<String, bool> = HashMap::new();
+        let mut last_started: Option<String> = None;
 
         loop {
-            if manager.is_none() {
+            if manager.is_none()
+                && last_manager_attempt.map_or(true, |t| t.elapsed() >= Duration::from_secs(2))
+            {
+                last_manager_attempt = Some(Instant::now());
                 manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
                     .ok()
                     .and_then(|op| op.get().ok());
             }
 
-            let Some(mgr) = manager.as_ref() else {
-                std::thread::sleep(Duration::from_secs(2));
-                continue;
+            let (settings, selected) = {
+                let state = app.state::<AppState>();
+                let selected = state.selected_source.read().unwrap().clone();
+                (state.settings_snapshot(), selected)
             };
 
-            match read_session(mgr, &app, &mut tracker) {
-                Some(track) => {
-                    let key = track.key();
+            let (candidates, origins, current_id) = gather_candidates(manager.as_ref(), &settings);
+            update_last_started(&mut previous_playing, &candidates, &mut last_started);
+            let chosen = choose_candidate(
+                &candidates,
+                selected.as_deref(),
+                last_started.as_deref(),
+                current_id.as_deref(),
+                &settings.sources.priority,
+            );
+
+            *CHOSEN.lock().unwrap() = chosen.map(|i| candidates[i].source_id.clone());
+
+            let picked = chosen.and_then(|i| {
+                let source_id = candidates[i].source_id.to_lowercase();
+                if source_id != tracker_source {
+                    // A different player has its own timeline history.
+                    tracker = TimelineTracker::default();
+                    tracker_source = source_id.clone();
+                }
+                match &origins[i] {
+                    Origin::Smtc(session, props) => read_session(session, props, &app, &mut tracker)
+                        .map(|t| {
+                            let key = format!("{source_id}\u{1}{}", t.key());
+                            (t, key)
+                        }),
+                    Origin::Web(snap) => {
+                        let t = snap.to_track();
+                        let key = format!("{source_id}\u{1}{}\u{1}{}", t.key(), snap.persistent_id);
+                        Some((t, key))
+                    }
+                }
+            });
+
+            match picked {
+                Some((track, key)) => {
                     let changed = key != last_key;
                     if changed {
                         tracker.reset_for_new_track();
@@ -112,7 +348,7 @@ pub fn start(app: AppHandle) {
 
                     if changed || !had_track {
                         had_track = true;
-                        let _ = app.emit("now-playing", &track);
+                        let _ = app.emit("now-playing", crate::history::for_display(&track));
                     }
 
                     let emitted_at_ms = SystemTime::now()
@@ -149,7 +385,6 @@ pub fn start(app: AppHandle) {
         }
     });
 }
-
 #[derive(Default)]
 struct TimelineTracker {
     was_playing: bool,
@@ -267,46 +502,31 @@ fn resolve_session(
 pub fn list_sources(selected_source: Option<&str>) -> SourcesSnapshot {
     init_com();
     let auto = selected_source.is_none();
-    let Ok(op) = GlobalSystemMediaTransportControlsSessionManager::RequestAsync() else {
-        return SourcesSnapshot {
-            auto,
-            selected_source_id: selected_source.map(str::to_string),
-            items: Vec::new(),
-        };
-    };
-    let Ok(manager) = op.get() else {
-        return SourcesSnapshot {
-            auto,
-            selected_source_id: selected_source.map(str::to_string),
-            items: Vec::new(),
-        };
-    };
-
-    let active_id = resolve_session(&manager, selected_source)
-        .and_then(|s| s.SourceAppUserModelId().ok())
-        .map(|s| s.to_string())
+    let settings = APP
+        .get()
+        .map(|app| app.state::<AppState>().settings_snapshot())
         .unwrap_or_default();
 
+    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
+        .ok()
+        .and_then(|op| op.get().ok());
+
     let mut items = Vec::new();
-    if let Ok(sessions) = manager.GetSessions() {
+    if let Some(sessions) = manager.as_ref().and_then(|m| m.GetSessions().ok()) {
         let count = sessions.Size().unwrap_or(0);
         for i in 0..count {
             let Ok(session) = sessions.GetAt(i) else {
                 continue;
             };
-            let source_id = session
-                .SourceAppUserModelId()
-                .map(|s| s.to_string())
-                .unwrap_or_default();
+            let source_id = session_id(&session);
             if source_id.is_empty() {
                 continue;
             }
-            let playing = session
-                .GetPlaybackInfo()
-                .ok()
-                .and_then(|info| info.PlaybackStatus().ok())
-                .map(|st| st == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                .unwrap_or(false);
+            let name = friendly_source(&source_id);
+            if !settings.follows(&name) {
+                continue;
+            }
+            let playing = session_playing(&session);
             let (title, artist) = match session
                 .TryGetMediaPropertiesAsync()
                 .ok()
@@ -321,15 +541,40 @@ pub fn list_sources(selected_source: Option<&str>) -> SourcesSnapshot {
                 }
                 None => (String::new(), String::new()),
             };
-            let active = !active_id.is_empty() && source_id.eq_ignore_ascii_case(&active_id);
             items.push(SourceInfo {
-                name: friendly_source(&source_id),
+                name,
                 source_id,
                 title,
                 artist,
                 playing,
-                active,
+                active: false,
             });
+        }
+    }
+
+    if settings.sources.web_scrobbler_enabled {
+        if let Some(snap) = webscrobbler::snapshot_full() {
+            items.push(SourceInfo {
+                source_id: webscrobbler::SOURCE_ID.to_string(),
+                name: webscrobbler::SOURCE_NAME.to_string(),
+                title: snap.title,
+                artist: snap.artist,
+                playing: snap.playing,
+                active: false,
+            });
+        }
+    }
+
+    // A freshly pinned source is active even before the poll loop catches up.
+    let active_id = selected_source
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .filter(|s| items.iter().any(|it| it.source_id.eq_ignore_ascii_case(s)))
+        .map(str::to_string)
+        .or_else(|| CHOSEN.lock().unwrap().clone());
+    if let Some(active) = active_id {
+        for item in &mut items {
+            item.active = item.source_id.eq_ignore_ascii_case(&active);
         }
     }
 
@@ -341,19 +586,11 @@ pub fn list_sources(selected_source: Option<&str>) -> SourcesSnapshot {
 }
 
 fn read_session(
-    manager: &GlobalSystemMediaTransportControlsSessionManager,
+    session: &GlobalSystemMediaTransportControlsSession,
+    props: &GlobalSystemMediaTransportControlsSessionMediaProperties,
     app: &AppHandle,
     tracker: &mut TimelineTracker,
 ) -> Option<Track> {
-    let selected = app
-        .state::<AppState>()
-        .selected_source
-        .read()
-        .unwrap()
-        .clone();
-    let session = resolve_session(manager, selected.as_deref())?;
-    let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
-
     let title = props.Title().map(|s| s.to_string()).unwrap_or_default();
     if title.trim().is_empty() {
         return None;
@@ -362,10 +599,7 @@ fn read_session(
     let raw_album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
     let (artist, album) = normalize_artist_album(raw_artist, raw_album);
 
-    let source_id = session
-        .SourceAppUserModelId()
-        .map(|s| s.to_string())
-        .unwrap_or_default();
+    let source_id = session_id(session);
 
     let mut track = Track {
         title,
@@ -381,7 +615,7 @@ fn read_session(
 
     // Read/cache thumbnail BEFORE sampling the timeline so slow artwork I/O
     // never adds latency to the emitted playback position.
-    track.artwork = thumbnail(&props, app, &track.key());
+    track.artwork = thumbnail(props, app, &track.key());
 
     let playback_info = session.GetPlaybackInfo().ok();
     let playing = playback_info
@@ -538,6 +772,16 @@ fn friendly_source(aumid: &str) -> String {
     }
 }
 
+/// The source transport commands go to: what the poll loop shows, else the pin.
+fn command_target(selected_source: Option<&str>) -> Option<String> {
+    CHOSEN
+        .lock()
+        .unwrap()
+        .clone()
+        .or_else(|| selected_source.map(str::to_string))
+        .filter(|s| !s.trim().is_empty())
+}
+
 fn target_session(selected_source: Option<&str>) -> Result<GlobalSystemMediaTransportControlsSession, String> {
     init_com();
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
@@ -549,7 +793,12 @@ fn target_session(selected_source: Option<&str>) -> Result<GlobalSystemMediaTran
 }
 
 pub fn action(action: &str, selected_source: Option<&str>) -> Result<(), String> {
-    let session = target_session(selected_source)?;
+    let target = command_target(selected_source);
+    // Browser tabs reached through Web Scrobbler can't be controlled.
+    if target.as_deref().is_some_and(is_web_source) {
+        return Ok(());
+    }
+    let session = target_session(target.as_deref())?;
     match action {
         "play" => session.TryPlayAsync().map_err(|e| e.to_string())?.get().map(|_| ()).map_err(|e| e.to_string()),
         "pause" => session.TryPauseAsync().map_err(|e| e.to_string())?.get().map(|_| ()).map_err(|e| e.to_string()),
@@ -576,7 +825,11 @@ pub fn action(action: &str, selected_source: Option<&str>) -> Result<(), String>
 }
 
 pub fn seek(seconds: f64, selected_source: Option<&str>) -> Result<(), String> {
-    let session = target_session(selected_source)?;
+    let target = command_target(selected_source);
+    if target.as_deref().is_some_and(is_web_source) {
+        return Ok(());
+    }
+    let session = target_session(target.as_deref())?;
     let start = session
         .GetTimelineProperties()
         .ok()
@@ -671,5 +924,119 @@ mod tests {
         );
         assert_eq!(select_session_index(&ids, Some("vlc.exe")), None);
         assert_eq!(select_session_index(&ids, None), None);
+    }
+
+    fn cand(id: &str, source: &str, playing: bool) -> Candidate {
+        Candidate {
+            source_id: id.into(),
+            source: source.into(),
+            playing,
+        }
+    }
+
+    fn sample() -> Vec<Candidate> {
+        vec![
+            cand("Spotify.exe", "Spotify", true),
+            cand("AppleInc.AppleMusicWin!App", "Apple Music", true),
+            cand("chrome.exe", "Chrome", false),
+            cand("web_scrobbler", "Web Scrobbler", true),
+        ]
+    }
+
+    #[test]
+    fn choice_empty_is_none() {
+        assert_eq!(choose_candidate(&[], None, None, None, "apple_music"), None);
+    }
+
+    #[test]
+    fn choice_pinned_wins_while_present() {
+        let c = sample();
+        // Pinned paused Chrome beats playing ones; matched case-insensitively.
+        assert_eq!(choose_candidate(&c, Some("CHROME.EXE"), Some("Spotify.exe"), None, "spotify"), Some(2));
+        assert_eq!(choose_candidate(&c, Some("web_scrobbler"), None, None, "apple_music"), Some(3));
+        // Pinned source gone → falls through to the auto rules.
+        assert_eq!(choose_candidate(&c, Some("vlc.exe"), None, None, "spotify"), Some(0));
+    }
+
+    #[test]
+    fn choice_single_playing_wins_over_priority() {
+        let c = vec![
+            cand("AppleInc.AppleMusicWin!App", "Apple Music", false),
+            cand("chrome.exe", "Chrome", true),
+        ];
+        assert_eq!(choose_candidate(&c, None, None, None, "apple_music"), Some(1));
+        // Nobody playing → pool is everyone, priority decides.
+        let paused = vec![
+            cand("chrome.exe", "Chrome", false),
+            cand("AppleInc.AppleMusicWin!App", "Apple Music", false),
+        ];
+        assert_eq!(choose_candidate(&paused, None, None, None, "apple_music"), Some(1));
+        assert_eq!(choose_candidate(&paused[..1], None, None, None, "apple_music"), Some(0));
+    }
+
+    #[test]
+    fn choice_last_started_then_priority_then_current_then_first() {
+        let c = sample();
+        // Most recently started beats priority.
+        assert_eq!(choose_candidate(&c, None, Some("web_scrobbler"), None, "apple_music"), Some(3));
+        // Last started but not in the playing pool → ignored.
+        assert_eq!(choose_candidate(&c, None, Some("chrome.exe"), None, "apple_music"), Some(1));
+        // Priority group.
+        assert_eq!(choose_candidate(&c, None, None, None, "spotify"), Some(0));
+        assert_eq!(choose_candidate(&c, None, None, None, "web_scrobbler"), Some(3));
+        // Priority group with nobody in the pool → Windows' current session, else first.
+        assert_eq!(choose_candidate(&c, None, None, Some("aPPleInc.AppleMusicWin!App"), "other"), Some(1));
+        assert_eq!(choose_candidate(&c, None, None, Some("chrome.exe"), "other"), Some(0));
+        assert_eq!(choose_candidate(&c, None, None, None, "other"), Some(0));
+        // Current session breaks ties inside the priority group.
+        let others = vec![
+            cand("chrome.exe", "Chrome", true),
+            cand("vlc.exe", "VLC", true),
+            cand("Spotify.exe", "Spotify", true),
+        ];
+        assert_eq!(choose_candidate(&others, None, None, Some("vlc.exe"), "other"), Some(1));
+        assert_eq!(choose_candidate(&others, None, None, Some("Spotify.exe"), "other"), Some(0));
+    }
+
+    #[test]
+    fn last_started_tracking() {
+        let mut prev = HashMap::new();
+        let mut last = None;
+        // Two start in the same poll → nothing learned.
+        update_last_started(
+            &mut prev,
+            &[cand("a", "A", true), cand("b", "B", true)],
+            &mut last,
+        );
+        assert_eq!(last, None);
+        // b pauses, nothing new starts → unchanged.
+        update_last_started(
+            &mut prev,
+            &[cand("a", "A", true), cand("b", "B", false)],
+            &mut last,
+        );
+        assert_eq!(last, None);
+        // b resumes → b.
+        update_last_started(
+            &mut prev,
+            &[cand("a", "A", true), cand("B", "B", true)],
+            &mut last,
+        );
+        assert_eq!(last.as_deref(), Some("B"));
+        // Keeps playing → still b; a new source appearing playing → it.
+        update_last_started(
+            &mut prev,
+            &[cand("a", "A", true), cand("b", "B", true), cand("c", "C", true)],
+            &mut last,
+        );
+        assert_eq!(last.as_deref(), Some("c"));
+        // Two start together → cleared.
+        update_last_started(&mut prev, &[cand("a", "A", false)], &mut last);
+        update_last_started(
+            &mut prev,
+            &[cand("a", "A", true), cand("d", "D", true)],
+            &mut last,
+        );
+        assert_eq!(last, None);
     }
 }

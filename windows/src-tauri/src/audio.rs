@@ -30,6 +30,8 @@ static ACTIVE: AtomicBool = AtomicBool::new(false);
 /// Paired with `ACTIVE`; the bool mirrors it so the thread can sleep on the
 /// condvar instead of polling.
 static WAKE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+/// The last frame emitted, for read-only consumers such as the debug server.
+static LATEST: Mutex<[f32; BAND_COUNT]> = Mutex::new([0.0; BAND_COUNT]);
 
 /// Spawn the capture thread. Call once at app setup; later calls are no-ops.
 pub fn start(app: AppHandle) {
@@ -46,7 +48,30 @@ pub fn start(app: AppHandle) {
 }
 
 /// Turn capture on or off. Callable from any thread.
+/// Who wants audio levels right now: bit 0 = the glass bar, bit 1 = the
+/// taskbar island. Capture runs while anyone does.
+static CONSUMERS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+/// The mini player's glass bar.
 pub fn set_active(active: bool) {
+    set_consumer(1, active);
+}
+
+/// The taskbar's Dynamic Island.
+pub fn set_taskbar_active(active: bool) {
+    set_consumer(2, active);
+}
+
+fn set_consumer(bit: u8, on: bool) {
+    let mask = if on {
+        CONSUMERS.fetch_or(bit, Ordering::SeqCst) | bit
+    } else {
+        CONSUMERS.fetch_and(!bit, Ordering::SeqCst) & !bit
+    };
+    apply_active(mask != 0);
+}
+
+fn apply_active(active: bool) {
     ACTIVE.store(active, Ordering::SeqCst);
     let (lock, cvar) = &WAKE;
     if let Ok(mut flag) = lock.lock() {
@@ -55,8 +80,13 @@ pub fn set_active(active: bool) {
     cvar.notify_all();
 }
 
-fn is_active() -> bool {
+pub fn is_active() -> bool {
     ACTIVE.load(Ordering::SeqCst)
+}
+
+/// The most recently emitted (smoothed) band levels, 10 values in 0..=1.
+pub fn latest_bands() -> Vec<f32> {
+    LATEST.lock().map(|b| b.to_vec()).unwrap_or_else(|_| vec![0.0; BAND_COUNT])
 }
 
 /// Sleep up to `timeout`, returning early if the active flag changes.
@@ -76,6 +106,9 @@ fn wait_until_active() {
 }
 
 fn emit(app: &AppHandle, bands: &[f32; BAND_COUNT]) {
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = *bands;
+    }
     let _ = app.emit(EVENT_NAME, bands.to_vec());
 }
 

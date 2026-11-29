@@ -313,3 +313,18 @@ mod tests {
         );
     }
 }
+
+/// `lookup`, through the app-wide cache the `get_artwork` command fills.
+pub async fn cached(state: &crate::state::AppState, title: &str, artist: &str, album: &str) -> ArtworkResult {
+    let key = format!("{}|{}|{}", title.to_lowercase(), artist.to_lowercase(), album.to_lowercase());
+    if let Some(hit) = state.artwork_meta_cache.lock().unwrap().get(&key).cloned() {
+        return hit;
+    }
+    let result = lookup(&state.http, title, artist, album).await;
+    let mut cache = state.artwork_meta_cache.lock().unwrap();
+    if cache.len() > 120 {
+        cache.clear();
+    }
+    cache.insert(key, result.clone());
+    result
+}

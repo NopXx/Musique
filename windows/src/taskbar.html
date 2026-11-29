@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Musique taskbar</title>
+  <link rel="stylesheet" href="taskbar.css">
+</head>
+<body class="dark">
+  <div class="item" id="item" role="button" tabindex="-1">
+    <!-- Dynamic Island -->
+    <div class="island" id="island">
+      <img class="island-art" id="art" alt="" hidden>
+      <span class="island-art placeholder" id="artPlaceholder">♪</span>
+      <button class="island-play" id="playBtn" type="button" aria-label="Play or pause">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" fill="currentColor" d=""/></svg>
+      </button>
+      <span class="island-name" id="islandName">Musique</span>
+      <div class="island-wave" id="wave" aria-hidden="true">
+        <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+      </div>
+    </div>
+    <!-- Text -->
+    <div class="text" id="text">
+      <span id="textIcon">♪</span>
+      <button class="text-state" id="stateBtn" type="button" aria-label="Play or pause"></button>
+      <span class="text-info" id="textInfo"></span>
+    </div>
+  </div>
+  <script src="taskbar.js"></script>
+</body>
+</html>

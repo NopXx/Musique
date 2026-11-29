@@ -7,131 +7,614 @@
   <link rel="stylesheet" href="settings.css">
 </head>
 <body>
-  <main class="page">
-    <header class="head">
-      <div>
-        <h1>Musique</h1>
-        <p class="sub">Windows tray player for Spotify, browsers and any media session.</p>
-      </div>
-      <span class="version">v0.1.0</span>
-    </header>
+  <nav class="sidebar" id="sidebar" aria-label="Settings sections"></nav>
 
-    <section>
-      <h2>Last.fm</h2>
+  <main class="content" id="content">
 
-      <label class="check">
-        <input type="checkbox" id="enabled">
-        <span>Scrobble plays to Last.fm</span>
-      </label>
-
-      <div class="field">
-        <label for="apiKey">API key</label>
-        <input type="text" id="apiKey" spellcheck="false" autocomplete="off" placeholder="32-character API key">
-      </div>
-
-      <div class="field">
-        <label for="apiSecret">Shared secret</label>
-        <input type="password" id="apiSecret" spellcheck="false" autocomplete="off" placeholder="32-character shared secret">
-      </div>
-
-      <p class="help">
-        Create a free API account at
-        <button class="link" id="apiLink">last.fm/api/account/create</button>
-        and paste the key and secret here. They stay on this PC.
-      </p>
-
-      <div class="connection">
-        <span class="status" id="connectionStatus">Not connected</span>
-        <div class="connection-actions">
-          <button class="ghost" id="connectBtn">Connect Last.fm</button>
-          <button class="ghost" id="finishBtn" hidden>Finish</button>
-          <button class="ghost danger" id="disconnectBtn" hidden>Disconnect</button>
+    <!-- ── General ─────────────────────────────────────────── -->
+    <section class="pane" data-tab="general">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="general"></h2>
+          <p data-i18n="generalSub"></p>
         </div>
-      </div>
-
-      <p class="hint" id="hint" hidden></p>
-      <p class="error" id="error" hidden></p>
-    </section>
-
-    <section>
-      <h2>Scrobbling</h2>
-      <div class="grid">
-        <div class="field">
-          <label for="percent">Scrobble after</label>
-          <div class="input-suffix">
-            <input type="number" id="percent" min="1" max="95" step="1">
-            <span>% of the track</span>
-          </div>
+        <div class="row">
+          <label for="launchAtLogin" data-i18n="launchAtLogin"></label>
+          <input type="checkbox" class="switch" id="launchAtLogin" data-key="general.launch_at_login">
         </div>
-        <div class="field">
-          <label for="minSeconds">Ignore tracks shorter than</label>
-          <div class="input-suffix">
-            <input type="number" id="minSeconds" min="1" max="600" step="1">
-            <span>seconds</span>
+        <div class="row">
+          <label for="showInTaskbar" data-i18n="showInTaskbar"></label>
+          <input type="checkbox" class="switch" id="showInTaskbar" data-key="general.show_in_taskbar">
+        </div>
+        <div class="row">
+          <label for="startMinimized" data-i18n="startMinimized"></label>
+          <input type="checkbox" class="switch" id="startMinimized" data-key="general.start_minimized">
+        </div>
+        <div class="row">
+          <span data-i18n="language"></span>
+          <div class="segmented" data-key="language">
+            <button type="button" data-value="th">ไทย</button>
+            <button type="button" data-value="en">English</button>
           </div>
         </div>
       </div>
-      <p class="help">Failed scrobbles are queued offline and retried every five minutes.</p>
+
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="about"></h2></div>
+        <div class="row">
+          <span data-i18n="version"></span>
+          <span class="value selectable" id="appVersion">—</span>
+        </div>
+        <div class="row">
+          <label for="autoCheck" data-i18n="autoCheck"></label>
+          <input type="checkbox" class="switch" id="autoCheck" data-key="updates.auto_check">
+        </div>
+        <div class="row">
+          <span data-i18n="updates"></span>
+          <div class="row-actions">
+            <span class="value" id="updateStatus"></span>
+            <button type="button" class="ghost" id="releaseNotesBtn" data-i18n="releaseNotes" hidden></button>
+            <button type="button" class="primary small" id="installUpdateBtn" hidden></button>
+            <button type="button" class="ghost" id="checkUpdateBtn" data-i18n="checkNow"></button>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section>
-      <h2>Apple Music Lyrics</h2>
+    <!-- ── Music Sources ───────────────────────────────────── -->
+    <section class="pane" data-tab="sources">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="sources"></h2>
+          <p data-i18n="sourcesSub"></p>
+        </div>
+        <div class="row">
+          <label for="srcApple">Apple Music</label>
+          <input type="checkbox" class="switch" id="srcApple" data-key="sources.apple_music_enabled">
+        </div>
+        <div class="row">
+          <label for="srcSpotify">Spotify</label>
+          <input type="checkbox" class="switch" id="srcSpotify" data-key="sources.spotify_enabled">
+        </div>
+        <div class="row">
+          <div class="label-stack">
+            <label for="srcOther" data-i18n="otherPlayers"></label>
+            <small data-i18n="otherPlayersHelp"></small>
+          </div>
+          <input type="checkbox" class="switch" id="srcOther" data-key="sources.other_enabled">
+        </div>
+        <div class="row">
+          <div class="label-stack">
+            <label for="srcWeb">Web Scrobbler</label>
+            <small data-i18n="webScrobblerHelp"></small>
+          </div>
+          <input type="checkbox" class="switch" id="srcWeb" data-key="sources.web_scrobbler_enabled">
+        </div>
+        <div class="row" data-show-if="sources.web_scrobbler_enabled">
+          <span>Webhook URL</span>
+          <div class="row-actions">
+            <code class="url" id="webhookUrl">—</code>
+            <button type="button" class="ghost" id="copyWebhookBtn" data-i18n="copy"></button>
+            <button type="button" class="ghost" id="connectWebBtn" data-i18n="connect"></button>
+          </div>
+        </div>
+        <p class="card-foot" data-show-if="sources.web_scrobbler_enabled" data-i18n="webScrobblerFoot"></p>
+        <div class="row divider-top">
+          <span data-i18n="priority"></span>
+          <div class="segmented" data-key="sources.priority">
+            <button type="button" data-value="apple_music">Apple Music</button>
+            <button type="button" data-value="spotify">Spotify</button>
+            <button type="button" data-value="other" data-i18n="otherShort"></button>
+            <button type="button" data-value="web_scrobbler">Web</button>
+          </div>
+        </div>
+        <p class="card-foot" data-i18n="sourcesFoot"></p>
+      </div>
+    </section>
 
-      <div class="field">
-        <label for="appleMusicToken">media-user-token</label>
-        <input type="password" id="appleMusicToken" spellcheck="false" autocomplete="off" placeholder="Paste media-user-token cookie from music.apple.com">
+    <!-- ── Last.fm ─────────────────────────────────────────── -->
+    <section class="pane" data-tab="lastfm">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="lastfmTitle"></h2>
+          <p data-i18n="lastfmSub"></p>
+        </div>
+        <div class="row">
+          <span class="badge" id="lastfmBadge"></span>
+          <div class="row-actions">
+            <button type="button" class="ghost danger" id="disconnectBtn" data-i18n="disconnect" hidden></button>
+          </div>
+        </div>
+        <div class="row" data-show-if-connected>
+          <label for="lastfmEnabled" data-i18n="enableScrobbling"></label>
+          <input type="checkbox" class="switch" id="lastfmEnabled" data-key="lastfm.enabled">
+        </div>
       </div>
 
-      <div class="grid">
-        <div class="field">
+      <div class="card" data-show-if-connected>
+        <div class="card-head"><h2 data-i18n="scrobbleFrom"></h2></div>
+        <div class="row">
+          <label for="scrApple">Apple Music</label>
+          <input type="checkbox" class="switch" id="scrApple" data-key="scrobble.scrobble_apple_music">
+        </div>
+        <div class="row">
+          <label for="scrSpotify">Spotify</label>
+          <input type="checkbox" class="switch" id="scrSpotify" data-key="scrobble.scrobble_spotify">
+        </div>
+        <div class="row">
+          <label for="scrOther" data-i18n="otherPlayers"></label>
+          <input type="checkbox" class="switch" id="scrOther" data-key="scrobble.scrobble_other">
+        </div>
+        <div class="row">
+          <div class="label-stack">
+            <label for="scrWeb">Web Scrobbler</label>
+            <small data-i18n="scrobbleWebHelp"></small>
+          </div>
+          <input type="checkbox" class="switch" id="scrWeb" data-key="scrobble.scrobble_web_scrobbler">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>API Credentials</h2>
+          <p><button type="button" class="link" id="apiLink" data-i18n="getApiKey"></button></p>
+        </div>
+        <div class="row">
+          <label for="apiKey">API Key</label>
+          <input type="text" id="apiKey" spellcheck="false" autocomplete="off" data-key="lastfm.api_key" data-text>
+        </div>
+        <div class="row">
+          <label for="apiSecret">Shared Secret</label>
+          <input type="password" id="apiSecret" spellcheck="false" autocomplete="off" data-key="lastfm.api_secret" data-text>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="connectTitle"></h2></div>
+        <div class="row">
+          <span class="value" id="connectStatus"></span>
+          <div class="row-actions">
+            <button type="button" class="ghost" id="cancelConnectBtn" data-i18n="cancel" hidden></button>
+            <button type="button" class="primary small" id="connectBtn" data-i18n="connectLastfm"></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Scrobble ────────────────────────────────────────── -->
+    <section class="pane" data-tab="scrobble">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="scrobbleRules"></h2>
+          <p data-i18n="scrobbleRulesSub"></p>
+        </div>
+        <div class="row">
+          <label for="percent" data-i18n="playedThrough"></label>
+          <div class="input-suffix">
+            <input type="number" id="percent" min="25" max="100" step="1" data-key="scrobble.percent" data-number>
+            <span>%</span>
+          </div>
+        </div>
+        <div class="row">
+          <label for="minSeconds" data-i18n="minLength"></label>
+          <div class="input-suffix">
+            <input type="number" id="minSeconds" min="10" max="120" step="1" data-key="scrobble.min_seconds" data-number>
+            <span data-i18n="seconds"></span>
+          </div>
+        </div>
+        <p class="card-foot" data-i18n="scrobbleFoot"></p>
+      </div>
+    </section>
+
+    <!-- ── Notifications ───────────────────────────────────── -->
+    <section class="pane" data-tab="notifications">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="notifications"></h2>
+          <p data-i18n="notificationsSub"></p>
+        </div>
+        <div class="row">
+          <label for="notifEnabled" data-i18n="notifEnable"></label>
+          <input type="checkbox" class="switch" id="notifEnabled" data-key="notifications.enabled">
+        </div>
+        <div class="row" data-enabled-if="notifications.enabled">
+          <label for="notifPlay" data-i18n="notifOnPlay"></label>
+          <input type="checkbox" class="switch" id="notifPlay" data-key="notifications.on_play">
+        </div>
+        <div class="row" data-enabled-if="notifications.enabled">
+          <label for="notifScrobble" data-i18n="notifOnScrobble"></label>
+          <input type="checkbox" class="switch" id="notifScrobble" data-key="notifications.on_scrobble">
+        </div>
+        <div class="row" data-enabled-if="notifications.enabled">
+          <span data-i18n="notifTest"></span>
+          <button type="button" class="ghost" id="testNotifBtn" data-i18n="send"></button>
+        </div>
+        <p class="card-foot" data-i18n="notifFoot"></p>
+      </div>
+    </section>
+
+    <!-- ── Webhooks ────────────────────────────────────────── -->
+    <section class="pane" data-tab="webhooks">
+      <div class="card">
+        <div class="card-head">
+          <h2>Webhooks</h2>
+          <p data-i18n="webhooksSub"></p>
+        </div>
+        <div class="row">
+          <label for="webhookEnabled" data-i18n="webhookEnable"></label>
+          <input type="checkbox" class="switch" id="webhookEnabled" data-key="webhook.enabled">
+        </div>
+        <div class="row" data-enabled-if="webhook.enabled">
+          <div class="label-stack">
+            <label for="heartbeat">Heartbeat</label>
+            <small data-i18n="heartbeatHelp"></small>
+          </div>
+          <div class="input-suffix">
+            <input type="number" id="heartbeat" min="0" max="3600" step="1" data-key="webhook.heartbeat_seconds" data-number>
+            <span>s</span>
+          </div>
+        </div>
+        <p class="card-foot" data-i18n="webhookFoot"></p>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="destinations"></h2></div>
+        <ul class="list" id="webhookList"></ul>
+        <div class="add-row">
+          <input type="text" id="webhookInput" placeholder="https://example.com/webhook" spellcheck="false" autocomplete="off">
+          <button type="button" class="primary small" id="addWebhookBtn" data-i18n="add"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Tray (menu bar) ─────────────────────────────────── -->
+    <section class="pane" data-tab="menubar">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="tray"></h2>
+          <p data-i18n="traySub"></p>
+        </div>
+        <div class="row">
+          <span data-i18n="trayStyle"></span>
+          <div class="segmented" data-key="menubar.style">
+            <button type="button" data-value="tooltip" data-i18n="styleTooltip"></button>
+            <button type="button" data-value="text" data-i18n="styleText"></button>
+            <button type="button" data-value="dynamic_island">Dynamic Island</button>
+          </div>
+        </div>
+        <div class="row" data-hide-if="menubar.style=tooltip">
+          <div class="label-stack">
+            <span data-i18n="trayPosition"></span>
+            <small data-i18n="trayPositionHelp"></small>
+          </div>
+          <div class="segmented" data-key="menubar.position">
+            <button type="button" data-value="auto" data-i18n="posAuto"></button>
+            <button type="button" data-value="left" data-i18n="posLeft"></button>
+            <button type="button" data-value="tray" data-i18n="posTray"></button>
+          </div>
+        </div>
+        <p class="card-foot" id="trayStyleFoot"></p>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="trayContent"></h2></div>
+        <div class="row" data-hide-if="menubar.style=dynamic_island">
+          <label for="mbIcon" data-i18n="showIcon"></label>
+          <input type="checkbox" class="switch" id="mbIcon" data-key="menubar.show_icon">
+        </div>
+        <div class="row">
+          <label for="mbState" data-i18n="showState"></label>
+          <input type="checkbox" class="switch" id="mbState" data-key="menubar.show_state">
+        </div>
+        <div class="row" data-hide-if="menubar.style=dynamic_island">
+          <label for="mbTrack" data-i18n="showTrack"></label>
+          <input type="checkbox" class="switch" id="mbTrack" data-key="menubar.show_track">
+        </div>
+        <div class="row" data-hide-if="menubar.style=dynamic_island">
+          <label for="mbArtist" data-i18n="showArtist"></label>
+          <input type="checkbox" class="switch" id="mbArtist" data-key="menubar.show_artist">
+        </div>
+        <div class="row" data-hide-if="menubar.style=dynamic_island">
+          <label for="mbMax" data-i18n="maxLength"></label>
+          <div class="input-suffix">
+            <input type="number" id="mbMax" min="10" max="120" step="1" data-key="menubar.max_length" data-number>
+            <span data-i18n="characters"></span>
+          </div>
+        </div>
+        <div class="row" data-hide-if="menubar.style=dynamic_island">
+          <span data-i18n="preview"></span>
+          <code class="url" id="trayPreview"></code>
+        </div>
+      </div>
+    </section>
+
+    <!-- ── Mini Player ─────────────────────────────────────── -->
+    <section class="pane" data-tab="miniplayer">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="appearance"></h2>
+          <p data-i18n="miniplayerSub"></p>
+        </div>
+        <div class="row">
+          <label for="desktopStyle" data-i18n="playerStyle"></label>
+          <select id="desktopStyle" data-key="ui.desktop_style">
+            <option value="classic" data-i18n="styleClassic"></option>
+            <option value="card" data-i18n="styleCard"></option>
+            <option value="compact" data-i18n="styleCompact"></option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="artworkStyle" data-i18n="artworkStyle"></label>
+          <select id="artworkStyle" data-key="miniplayer.artwork_style">
+            <option value="classic" data-i18n="artClassic"></option>
+            <option value="fullbleed" data-i18n="artFullbleed"></option>
+          </select>
+        </div>
+        <div class="row">
+          <label for="metaDisplay" data-i18n="metaDisplay"></label>
+          <select id="metaDisplay" data-key="miniplayer.meta_display">
+            <option value="artist" data-i18n="metaArtist"></option>
+            <option value="album" data-i18n="metaAlbum"></option>
+            <option value="artist_album" data-i18n="metaArtistAlbum"></option>
+          </select>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Animation</h2></div>
+        <div class="row">
+          <span data-i18n="animatedArtwork"></span>
+          <div class="segmented" data-key="miniplayer.animation">
+            <button type="button" data-value="off" data-i18n="animOff"></button>
+            <button type="button" data-value="art" data-i18n="animArt"></button>
+            <button type="button" data-value="full" data-i18n="animFull"></button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="animFullscreen" data-i18n="animFullscreen"></label>
+          <input type="checkbox" class="switch" id="animFullscreen" data-key="miniplayer.animation_fullscreen">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Desktop</h2></div>
+        <div class="row">
+          <span data-i18n="windowLevel"></span>
+          <div class="segmented" data-key="miniplayer.desktop_level">
+            <button type="button" data-value="floating" data-i18n="levelFloating"></button>
+            <button type="button" data-value="normal" data-i18n="levelNormal"></button>
+            <button type="button" data-value="desktop" data-i18n="levelDesktop"></button>
+          </div>
+        </div>
+        <div class="row">
+          <label for="showLyrics" data-i18n="openWithLyrics"></label>
+          <input type="checkbox" class="switch" id="showLyrics" data-key="ui.show_lyrics">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="lyricsTitle"></h2>
+          <p data-i18n="lyricsSub"></p>
+        </div>
+        <div class="row">
+          <label for="appleMusicToken">media-user-token</label>
+          <input type="password" id="appleMusicToken" spellcheck="false" autocomplete="off" data-key="lyrics.apple_music_token" data-text>
+        </div>
+        <div class="row">
           <label for="storefront">Storefront</label>
-          <input type="text" id="storefront" spellcheck="false" autocomplete="off" placeholder="th" maxlength="5">
+          <input type="text" id="storefront" class="short" spellcheck="false" autocomplete="off" maxlength="5" data-key="lyrics.storefront" data-text>
         </div>
-        <div class="field">
-          <label for="lyricsOffset">Lyrics offset</label>
+        <div class="row">
+          <label for="lyricsOffset" data-i18n="lyricsOffset"></label>
           <div class="input-suffix">
-            <input type="number" id="lyricsOffset" min="-5000" max="5000" step="50">
+            <input type="number" id="lyricsOffset" min="-5000" max="5000" step="50" data-key="lyrics.offset_ms" data-number>
             <span>ms</span>
           </div>
         </div>
+        <p class="card-foot"><span data-i18n="tokenHelp1"></span> <button type="button" class="link" id="appleMusicLink">music.apple.com</button><span data-i18n="tokenHelp2"></span></p>
+      </div>
+    </section>
+
+    <!-- ── Lock Screen (idle screen) ───────────────────────── -->
+    <section class="pane" data-tab="lockscreen">
+      <div class="card">
+        <div class="card-head">
+          <h2 data-i18n="lockscreen"></h2>
+          <p data-i18n="lockscreenSub"></p>
+        </div>
+        <div class="row">
+          <label for="lsEnabled" data-i18n="lockscreenEnable"></label>
+          <input type="checkbox" class="switch" id="lsEnabled" data-key="lockscreen.enabled">
+        </div>
+        <div class="row" data-enabled-if="lockscreen.enabled">
+          <label for="lsIdle" data-i18n="idleAfter"></label>
+          <div class="input-suffix">
+            <input type="number" id="lsIdle" min="1" max="60" step="1" data-key="lockscreen.idle_minutes" data-number>
+            <span data-i18n="minutes"></span>
+          </div>
+        </div>
+        <p class="card-foot" data-i18n="lockscreenFoot"></p>
       </div>
 
-      <p class="help">
-        Sign in at <button class="link" id="appleMusicLink">music.apple.com</button>,
-        open DevTools → Application → Cookies → copy <code>media-user-token</code>.
-        Used for word-by-word TTML lyrics; falls back to LRCLIB when empty.
-      </p>
-    </section>
-
-    <section>
-      <h2>Window</h2>
-      <div class="field">
-        <label for="desktopStyle">Player style</label>
-        <select id="desktopStyle">
-          <option value="classic">Classic — tall card</option>
-          <option value="card">Artwork card — square cover, lyrics beside it</option>
-          <option value="compact">Glass bar — compact, with live waveform</option>
-        </select>
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="display"></h2></div>
+        <div class="row">
+          <label for="lsAlbum" data-i18n="showAlbum"></label>
+          <input type="checkbox" class="switch" id="lsAlbum" data-key="lockscreen.show_album">
+        </div>
+        <div class="row">
+          <label for="lsProgress" data-i18n="showProgress"></label>
+          <input type="checkbox" class="switch" id="lsProgress" data-key="lockscreen.show_progress">
+        </div>
+        <div class="row">
+          <label for="lsAnim" data-i18n="useAnimated"></label>
+          <input type="checkbox" class="switch" id="lsAnim" data-key="lockscreen.animated_artwork">
+        </div>
       </div>
-      <label class="check"><input type="checkbox" id="alwaysOnTop"><span>Keep the mini player above other windows</span></label>
-      <label class="check"><input type="checkbox" id="showLyrics"><span>Open with lyrics</span></label>
-      <label class="check"><input type="checkbox" id="startMinimized"><span>Start hidden in the tray</span></label>
+
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="appearance"></h2></div>
+        <div class="row">
+          <label for="lsBlur" data-i18n="bgBlur"></label>
+          <div class="slider">
+            <input type="range" id="lsBlur" min="0" max="100" step="5" data-key="lockscreen.background_blur" data-number>
+            <output data-for="lsBlur"></output>
+          </div>
+        </div>
+        <div class="row">
+          <label for="lsPadding">Padding</label>
+          <div class="input-suffix">
+            <input type="number" id="lsPadding" min="0" max="120" step="1" data-key="lockscreen.padding" data-number>
+            <span>px</span>
+          </div>
+        </div>
+        <div class="row">
+          <span data-i18n="displayOn"></span>
+          <div class="segmented" data-key="lockscreen.screens">
+            <button type="button" data-value="main" data-i18n="mainOnly"></button>
+            <button type="button" data-value="all" data-i18n="allDisplays"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="clock"></h2></div>
+        <div class="row">
+          <label for="lsClock" data-i18n="clockShow"></label>
+          <input type="checkbox" class="switch" id="lsClock" data-key="lockscreen.clock">
+        </div>
+        <div class="row" data-enabled-if="lockscreen.clock">
+          <span data-i18n="timeFormat"></span>
+          <div class="segmented" data-key="lockscreen.clock_format">
+            <button type="button" data-value="system" data-i18n="system"></button>
+            <button type="button" data-value="24h">24h</button>
+            <button type="button" data-value="12h">12h</button>
+          </div>
+        </div>
+        <div class="row" data-enabled-if="lockscreen.clock">
+          <label for="lsClockSize" data-i18n="clockSize"></label>
+          <div class="slider">
+            <input type="range" id="lsClockSize" min="48" max="220" step="4" data-key="lockscreen.clock_size" data-number>
+            <output data-for="lsClockSize"></output>
+          </div>
+        </div>
+        <div class="row" data-enabled-if="lockscreen.clock">
+          <span data-i18n="date"></span>
+          <div class="segmented" data-key="lockscreen.clock_date_style">
+            <button type="button" data-value="full" data-i18n="dateFull"></button>
+            <button type="button" data-value="short" data-i18n="dateShort"></button>
+            <button type="button" data-value="off" data-i18n="dateOff"></button>
+          </div>
+        </div>
+      </div>
     </section>
 
-    <section>
-      <h2>Sources</h2>
-      <p class="help">
-        Musique reads the Windows media session, so anything that shows up in the
-        volume flyout works: Spotify, Chrome, Edge, Firefox, Media Player, TIDAL,
-        VLC and more. No configuration needed.
-      </p>
+    <!-- ── Edit Rules ──────────────────────────────────────── -->
+    <section class="pane" data-tab="editRules">
+      <div class="card">
+        <div class="card-head with-actions">
+          <div>
+            <h2>Edit Rules</h2>
+            <p data-i18n="editRulesSub"></p>
+          </div>
+          <div class="row-actions">
+            <button type="button" class="ghost" id="importRulesBtn" data-i18n="import"></button>
+            <button type="button" class="ghost" id="exportRulesBtn" data-i18n="export"></button>
+            <input type="file" id="importRulesFile" accept=".json,application/json" hidden>
+          </div>
+        </div>
+        <ul class="list" id="rulesList"></ul>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="matchCriteria"></h2></div>
+        <div class="row">
+          <label for="ruleArtist" data-i18n="artistRequired"></label>
+          <input type="text" id="ruleArtist" spellcheck="false">
+        </div>
+        <div class="row">
+          <label for="ruleTrack" data-i18n="trackOptional"></label>
+          <input type="text" id="ruleTrack" spellcheck="false">
+        </div>
+        <div class="row">
+          <label for="ruleAlbum" data-i18n="albumOptional"></label>
+          <input type="text" id="ruleAlbum" spellcheck="false">
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2 data-i18n="replacement"></h2></div>
+        <div class="row">
+          <label for="ruleArtistTo" data-i18n="newArtist"></label>
+          <input type="text" id="ruleArtistTo" spellcheck="false">
+        </div>
+        <div class="row">
+          <label for="ruleTrackTo" data-i18n="newTrack"></label>
+          <input type="text" id="ruleTrackTo" spellcheck="false">
+        </div>
+        <div class="row">
+          <label for="ruleAlbumTo" data-i18n="newAlbum"></label>
+          <input type="text" id="ruleAlbumTo" spellcheck="false">
+        </div>
+        <div class="row end">
+          <button type="button" class="primary small" id="addRuleBtn" data-i18n="addRule" disabled></button>
+        </div>
+      </div>
     </section>
+
+    <!-- ── History ─────────────────────────────────────────── -->
+    <section class="pane" data-tab="history">
+      <div class="card">
+        <div class="card-head with-actions">
+          <div>
+            <h2 data-i18n="playHistory"></h2>
+            <p id="historyCounts"></p>
+          </div>
+          <button type="button" class="ghost" id="refreshHistoryBtn" data-i18n="refresh"></button>
+        </div>
+        <table class="history">
+          <thead>
+            <tr><th data-i18n="time"></th><th data-i18n="event"></th><th data-i18n="trackCol"></th></tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ── Debug ───────────────────────────────────────────── -->
+    <section class="pane" data-tab="debug">
+      <div class="card">
+        <div class="card-head">
+          <h2>Debug Server</h2>
+          <p data-i18n="debugSub"></p>
+        </div>
+        <div class="row">
+          <label for="debugEnabled">Enable server</label>
+          <input type="checkbox" class="switch" id="debugEnabled" data-key="debug.server_enabled">
+        </div>
+        <div class="row">
+          <label for="debugPort">Port</label>
+          <input type="number" id="debugPort" class="short" min="1024" max="65535" step="1" data-key="debug.server_port" data-number>
+        </div>
+        <div class="row" data-enabled-if="debug.server_enabled">
+          <span>URL</span>
+          <button type="button" class="link" id="debugUrl"></button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h2>Endpoints</h2></div>
+        <div class="row"><code>/</code><span class="value">HTML dashboard (auto-refresh)</span></div>
+        <div class="row"><code>/songs</code><span class="value">Song browser</span></div>
+        <div class="row"><code>/api/all</code><span class="value">snapshot + audio + settings + status</span></div>
+        <div class="row"><code>/api/snapshot</code><span class="value">Now playing (raw + edited)</span></div>
+        <div class="row"><code>/api/raw</code><span class="value">Raw media session + source list</span></div>
+        <div class="row"><code>/api/audio</code><span class="value">Audio band levels</span></div>
+        <div class="row"><code>/api/pending</code><span class="value">Pending scrobble queue</span></div>
+        <div class="row"><code>/api/history/songs</code><span class="value">Played songs, searchable</span></div>
+        <div class="row"><code>/api/settings</code><span class="value">Settings (api_secret stripped)</span></div>
+      </div>
+    </section>
+
+    <div class="toast" id="toast" hidden></div>
   </main>
-
-  <footer class="footer">
-    <span class="saved" id="saved"></span>
-    <button class="primary" id="saveBtn">Save</button>
-  </footer>
 
   <script src="settings.js"></script>
 </body>

@@ -1,22 +1,33 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod activity;
 mod apple_lyrics;
 mod audio;
 mod artwork;
+mod debug_server;
+mod fullscreen;
+mod history;
 mod lastfm;
+mod notify;
+mod popover;
 mod lyrics;
 mod scrobbler;
 mod settings;
 mod smtc;
+mod startup;
 mod state;
+mod taskbar;
+mod updater;
+mod webhook;
+mod webscrobbler;
 
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State};
 
-use state::{AppState, ScrobbleStatus, Track};
+use state::{AppState, ScrobbleStatus};
 
 #[tauri::command]
 fn get_settings(state: State<'_, AppState>) -> serde_json::Value {
@@ -29,6 +40,11 @@ fn update_settings(
     state: State<'_, AppState>,
     patch: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    // Launch at login lives in the registry; only keep the setting if that worked.
+    if let Some(on) = patch.pointer("/general/launch_at_login").and_then(|v| v.as_bool()) {
+        startup::set_enabled(on)?;
+    }
+
     let snapshot = {
         let mut settings = state.settings.write().unwrap();
         settings.apply_patch(&patch)?;
@@ -36,9 +52,14 @@ fn update_settings(
         settings.clone()
     };
 
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.set_always_on_top(snapshot.ui.always_on_top);
+    apply_window_settings(&app, &snapshot);
+    if patch.get("debug").is_some() {
+        debug_server::apply(&app);
     }
+    if patch.get("language").is_some() {
+        let _ = rebuild_tray_menu(&app);
+    }
+    let _ = app.emit("settings-changed", &snapshot);
 
     if patch.pointer("/ui/desktop_style").is_some() {
         let _ = app.emit("desktop-style", &snapshot.ui.desktop_style);
@@ -54,8 +75,8 @@ fn update_settings(
 }
 
 #[tauri::command]
-fn get_now_playing(state: State<'_, AppState>) -> Option<Track> {
-    state.current.read().unwrap().clone()
+fn get_now_playing(state: State<'_, AppState>) -> Option<serde_json::Value> {
+    state.current.read().unwrap().as_ref().map(history::for_display)
 }
 
 #[tauri::command]
@@ -236,6 +257,175 @@ async fn lastfm_finish_auth(state: State<'_, AppState>) -> Result<serde_json::Va
     Ok(serde_json::json!({ "username": username }))
 }
 
+/// Window level, taskbar button — the parts of the settings that live on the
+/// mini player window itself.
+fn apply_window_settings(app: &AppHandle, settings: &settings::Settings) {
+    let Some(window) = app.get_webview_window("main") else { return };
+    // The settings window must never end up trapped under the player.
+    let settings_open = app
+        .get_webview_window("settings")
+        .and_then(|w| w.is_visible().ok())
+        .unwrap_or(false);
+    match settings.miniplayer.desktop_level.as_str() {
+        "normal" => {
+            let _ = window.set_always_on_bottom(false);
+            let _ = window.set_always_on_top(false);
+        }
+        "desktop" => {
+            let _ = window.set_always_on_top(false);
+            let _ = window.set_always_on_bottom(true);
+        }
+        _ => {
+            let _ = window.set_always_on_bottom(false);
+            let _ = window.set_always_on_top(!settings_open);
+        }
+    }
+    let _ = window.set_skip_taskbar(!settings.general.show_in_taskbar);
+}
+
+#[tauri::command]
+fn get_app_info(app: AppHandle) -> serde_json::Value {
+    serde_json::json!({
+        "version": app.package_info().version.to_string(),
+        "launch_at_login": startup::is_enabled(),
+    })
+}
+
+#[tauri::command]
+fn history_recent(state: State<'_, AppState>, limit: Option<u32>) -> Result<serde_json::Value, String> {
+    let events = history::recent(limit.unwrap_or(200).clamp(1, 1000))?;
+    Ok(serde_json::json!({
+        "events": events,
+        "total": history::total_events(),
+        "pending": state.pending.lock().unwrap().len(),
+    }))
+}
+
+/// Edit rules changed: tell the settings page, and re-send the playing track
+/// so the player shows the new metadata.
+fn refresh_now_playing(app: &AppHandle) {
+    let _ = app.emit("rules-changed", ());
+    let current = app.state::<AppState>().current.read().unwrap().clone();
+    if let Some(track) = current.filter(|t| t.has_track()) {
+        let _ = app.emit("now-playing", history::for_display(&track));
+    }
+}
+
+#[tauri::command]
+fn rules_list() -> Result<Vec<history::EditRule>, String> {
+    history::rules()
+}
+
+#[tauri::command]
+fn rules_add(app: AppHandle, rule: history::EditRule) -> Result<Vec<history::EditRule>, String> {
+    history::add_rule(rule)?;
+    refresh_now_playing(&app);
+    history::rules()
+}
+
+#[tauri::command]
+fn rules_delete(app: AppHandle, id: i64) -> Result<Vec<history::EditRule>, String> {
+    history::delete_rule(id)?;
+    refresh_now_playing(&app);
+    history::rules()
+}
+
+/// Writes `edit_history.json` (the macOS export format) to Downloads and
+/// shows it in Explorer.
+#[tauri::command]
+fn rules_export() -> Result<String, String> {
+    let text = history::export_rules()?;
+    let dir = std::env::var("USERPROFILE")
+        .map(|home| std::path::PathBuf::from(home).join("Downloads"))
+        .unwrap_or_else(|_| settings::data_dir());
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("edit_history.json");
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+    Ok(path.display().to_string())
+}
+
+#[tauri::command]
+fn rules_import(app: AppHandle, text: String) -> Result<usize, String> {
+    let added = history::import_rules(&text)?;
+    refresh_now_playing(&app);
+    Ok(added)
+}
+
+/// The mini player's "Edit Track Info": a rule keyed on what the player
+/// reports now, rewriting only the fields the user changed.
+#[tauri::command]
+fn edit_current_track(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title: String,
+    artist: String,
+    album: String,
+) -> Result<(), String> {
+    let raw = state
+        .current
+        .read()
+        .unwrap()
+        .clone()
+        .filter(|t| t.has_track())
+        .ok_or("Nothing is playing")?;
+    let (title, artist, album) = (title.trim(), artist.trim(), album.trim());
+    if title.is_empty() || artist.is_empty() {
+        return Err("Track and artist are required".into());
+    }
+    let changed = |new: &str, old: &str| if new == old.trim() { String::new() } else { new.to_string() };
+    history::add_rule(history::EditRule {
+        artist_match: raw.artist.clone(),
+        track_match: raw.title.clone(),
+        album_match: String::new(),
+        artist_to: changed(artist, &raw.artist),
+        track_to: changed(title, &raw.title),
+        album_to: changed(album, &raw.album),
+        id: 0,
+    })?;
+    let _ = app.emit("rules-changed", ());
+    let _ = app.emit("now-playing", history::for_display(&raw));
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+struct WebScrobblerUrls {
+    webhook_url: String,
+    connect_url: String,
+}
+
+#[tauri::command]
+fn web_scrobbler_urls(state: State<'_, AppState>) -> WebScrobblerUrls {
+    let settings = state.settings_snapshot();
+    WebScrobblerUrls {
+        webhook_url: webscrobbler::webhook_url(&settings),
+        connect_url: webscrobbler::connect_url(&settings),
+    }
+}
+
+/// The taskbar item's click: show or hide the mini player.
+#[tauri::command]
+fn toggle_main_window(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.hide();
+        } else {
+            show_window(&app, "main");
+        }
+    }
+}
+
+#[tauri::command]
+fn set_taskbar_audio(active: bool) {
+    audio::set_taskbar_active(active);
+}
+
+#[tauri::command]
+fn test_notification(state: State<'_, AppState>) {
+    let thai = state.settings_snapshot().language == "th";
+    std::thread::spawn(move || notify::test(thai));
+}
+
 const DESKTOP_STYLES: [&str; 3] = ["classic", "card", "compact"];
 
 /// Switches the mini player's design, saves it, and tells every window.
@@ -320,34 +510,8 @@ async fn toggle_fullscreen(app: AppHandle) -> Result<(), String> {
     result
 }
 
-/// Opens the fullscreen player on the monitor the mini player is on, or
-/// closes it if it is open. It is the same page as the mini player; the page
-/// picks its fullscreen layout from the window label.
 fn toggle_fullscreen_window(app: &AppHandle) -> Result<(), String> {
-    if let Some(window) = app.get_webview_window("fullscreen") {
-        return window.close().map_err(|e| e.to_string());
-    }
-    let monitor = app
-        .get_webview_window("main")
-        .and_then(|w| w.current_monitor().ok().flatten())
-        .or_else(|| app.primary_monitor().ok().flatten());
-
-    let mut builder = WebviewWindowBuilder::new(app, "fullscreen", WebviewUrl::App("index.html".into()))
-        .title("Musique")
-        .decorations(false)
-        .resizable(false)
-        .skip_taskbar(false)
-        .always_on_top(true)
-        .focused(true);
-    if let Some(monitor) = monitor {
-        let scale = monitor.scale_factor();
-        let pos = monitor.position().to_logical::<f64>(scale);
-        let size = monitor.size().to_logical::<f64>(scale);
-        builder = builder.position(pos.x, pos.y).inner_size(size.width, size.height);
-    }
-    let window = builder.fullscreen(true).build().map_err(|e| e.to_string())?;
-    let _ = window.set_focus();
-    Ok(())
+    fullscreen::toggle(app)
 }
 
 #[tauri::command]
@@ -405,24 +569,26 @@ fn open_url(url: &str) {
     }
 }
 
-fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
-    let show = MenuItem::with_id(app, "show", "Show Musique", true, None::<&str>)?;
-    let lyrics = MenuItem::with_id(app, "lyrics", "Show / hide lyrics", true, None::<&str>)?;
-    let fullscreen = MenuItem::with_id(app, "fullscreen", "Fullscreen player", true, None::<&str>)?;
+fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let thai = app.state::<AppState>().settings_snapshot().language == "th";
+    let t = |th: &'static str, en: &'static str| if thai { th } else { en };
+    let show = MenuItem::with_id(app, "show", t("แสดง Musique", "Show Musique"), true, None::<&str>)?;
+    let lyrics = MenuItem::with_id(app, "lyrics", t("แสดง / ซ่อนเนื้อเพลง", "Show / hide lyrics"), true, None::<&str>)?;
+    let fullscreen = MenuItem::with_id(app, "fullscreen", t("เล่นแบบเต็มจอ", "Fullscreen player"), true, None::<&str>)?;
     let style_menu = Submenu::with_items(
         app,
-        "Player style",
+        t("รูปแบบ player", "Player style"),
         true,
         &[
             &MenuItem::with_id(app, "style:classic", "Classic", true, None::<&str>)?,
-            &MenuItem::with_id(app, "style:card", "Artwork card", true, None::<&str>)?,
-            &MenuItem::with_id(app, "style:compact", "Glass bar", true, None::<&str>)?,
+            &MenuItem::with_id(app, "style:card", t("การ์ดปก", "Artwork card"), true, None::<&str>)?,
+            &MenuItem::with_id(app, "style:compact", t("แถบกระจก", "Glass bar"), true, None::<&str>)?,
         ],
     )?;
-    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Musique", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", t("ตั้งค่า…", "Settings…"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", t("ออกจาก Musique", "Quit Musique"), true, None::<&str>)?;
 
-    let menu = Menu::with_items(
+    Menu::with_items(
         app,
         &[
             &show,
@@ -434,7 +600,18 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::separator(app)?,
             &quit,
         ],
-    )?;
+    )
+}
+
+fn rebuild_tray_menu(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(tray) = app.tray_by_id("musique-tray") {
+        tray.set_menu(Some(tray_menu(app)?))?;
+    }
+    Ok(())
+}
+
+fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
+    let menu = tray_menu(app)?;
 
     let mut builder = TrayIconBuilder::with_id("musique-tray")
         .tooltip("Musique")
@@ -461,17 +638,16 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
+                rect,
                 ..
             } = event
             {
+                // Like the macOS menu bar item: a popover above the icon.
                 let app = tray.app_handle();
-                if let Some(window) = app.get_webview_window("main") {
-                    if window.is_visible().unwrap_or(false) {
-                        let _ = window.hide();
-                    } else {
-                        show_window(app, "main");
-                    }
-                }
+                let r = rect;
+                let pos = r.position.to_physical::<f64>(1.0);
+                let size = r.size.to_physical::<f64>(1.0);
+                popover::toggle(app, (pos.x + size.width / 2.0) as i32, pos.y as i32);
             }
         });
 
@@ -506,6 +682,23 @@ fn main() {
             resize_main,
             toggle_fullscreen,
             set_audio_active,
+            get_app_info,
+            history_recent,
+            rules_list,
+            rules_add,
+            rules_delete,
+            rules_export,
+            rules_import,
+            edit_current_track,
+            test_notification,
+            web_scrobbler_urls,
+            toggle_main_window,
+            set_taskbar_audio,
+            taskbar::taskbar_resize,
+            taskbar::taskbar_theme,
+            taskbar::taskbar_clicked,
+            updater::check_for_updates,
+            updater::install_update,
             lastfm_start_auth,
             lastfm_finish_auth,
             lastfm_disconnect,
@@ -515,15 +708,35 @@ fn main() {
             setup_tray(&handle)?;
 
             smtc::start(handle.clone());
+            webscrobbler::start(handle.clone());
             scrobbler::start(handle.clone());
             audio::start(handle.clone());
+            activity::start(handle.clone());
+            debug_server::start(handle.clone());
+            updater::start(handle.clone());
+            fullscreen::start_idle_watch(handle.clone());
+            taskbar::start(handle.clone());
+            popover::create(&handle);
 
             let state = handle.state::<AppState>();
+            // The registry is the truth for launch at login (the user can
+            // switch it off in Task Manager).
+            {
+                let mut s = state.settings.write().unwrap();
+                let actual = startup::is_enabled();
+                if s.general.launch_at_login != actual {
+                    s.general.launch_at_login = actual;
+                    let _ = s.save();
+                }
+            }
             let settings = state.settings_snapshot();
+            apply_window_settings(&handle, &settings);
             if let Some(window) = handle.get_webview_window("main") {
-                let _ = window.set_always_on_top(settings.ui.always_on_top);
                 place_main_window(&window);
-                if settings.general.start_minimized {
+                if std::env::args().any(|a| a == "--settings") {
+                    open_settings_window(&handle);
+                }
+                if settings.general.start_minimized || startup::launched_hidden() {
                     let _ = window.hide();
                 } else {
                     let _ = window.show();
@@ -533,16 +746,21 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            // The popover goes away when focus moves elsewhere, as on macOS.
+            if window.label() == popover::LABEL {
+                if let tauri::WindowEvent::Focused(false) = event {
+                    popover::hide(window.app_handle());
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" || window.label() == "settings" {
                     api.prevent_close();
                     let _ = window.hide();
                 }
                 if window.label() == "settings" {
-                    let always = window.state::<AppState>().settings_snapshot().ui.always_on_top;
-                    if let Some(main) = window.get_webview_window("main") {
-                        let _ = main.set_always_on_top(always);
-                    }
+                    let app = window.app_handle();
+                    let settings = app.state::<AppState>().settings_snapshot();
+                    apply_window_settings(app, &settings);
                 }
             }
         })
