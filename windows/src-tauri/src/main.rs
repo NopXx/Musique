@@ -261,11 +261,6 @@ async fn lastfm_finish_auth(state: State<'_, AppState>) -> Result<serde_json::Va
 /// mini player window itself.
 fn apply_window_settings(app: &AppHandle, settings: &settings::Settings) {
     let Some(window) = app.get_webview_window("main") else { return };
-    // The settings window must never end up trapped under the player.
-    let settings_open = app
-        .get_webview_window("settings")
-        .and_then(|w| w.is_visible().ok())
-        .unwrap_or(false);
     match settings.miniplayer.desktop_level.as_str() {
         "normal" => {
             let _ = window.set_always_on_bottom(false);
@@ -277,7 +272,7 @@ fn apply_window_settings(app: &AppHandle, settings: &settings::Settings) {
         }
         _ => {
             let _ = window.set_always_on_bottom(false);
-            let _ = window.set_always_on_top(!settings_open);
+            let _ = window.set_always_on_top(true);
         }
     }
     let _ = window.set_skip_taskbar(!settings.general.show_in_taskbar);
@@ -534,11 +529,13 @@ fn show_window(app: &AppHandle, label: &str) {
 
 /// Opening settings drops the mini player out of "always on top" so the
 /// settings window can never end up trapped underneath it.
+/// The player keeps its window level; Settings rises above it while in use
+/// (see the Focused handler in `main`).
 fn open_settings_window(app: &AppHandle) {
-    if let Some(main) = app.get_webview_window("main") {
-        let _ = main.set_always_on_top(false);
-    }
     show_window(app, "settings");
+    if let Some(settings) = app.get_webview_window("settings") {
+        let _ = settings.set_always_on_top(true);
+    }
 }
 
 /// Park the mini player against the top-right corner of the work area, the way
@@ -752,15 +749,21 @@ fn main() {
                     popover::hide(window.app_handle());
                 }
             }
+            // Settings sits above an always-on-top player only while it's the
+            // window in use, so a forgotten Settings window can't pin the
+            // player underneath everything else.
+            if window.label() == "settings" {
+                if let tauri::WindowEvent::Focused(focused) = event {
+                    let _ = window.set_always_on_top(*focused);
+                }
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" || window.label() == "settings" {
                     api.prevent_close();
                     let _ = window.hide();
                 }
                 if window.label() == "settings" {
-                    let app = window.app_handle();
-                    let settings = app.state::<AppState>().settings_snapshot();
-                    apply_window_settings(app, &settings);
+                    let _ = window.set_always_on_top(false);
                 }
             }
         })
