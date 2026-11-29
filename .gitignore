@@ -40,3 +40,8 @@ Secrets.xcconfig
 # Agent instructions and skills stay local
 CLAUDE.md
 .claude/skills/
+
+# Windows (Tauri) build output
+windows/src-tauri/target/
+windows/src-tauri/gen/
+

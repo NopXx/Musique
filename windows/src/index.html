@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Musique</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="backdrop">
+      <div class="base-gradient"></div>
+      <img class="blurred-bg" id="blurredBg" alt="" hidden>
+    </div>
+
+    <div class="art-stage" id="artStage" data-tauri-drag-region>
+      <div class="art-placeholder" id="artPlaceholder" data-tauri-drag-region>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="6" cy="18" r="3" fill="currentColor"/>
+          <circle cx="18" cy="16" r="3" fill="currentColor"/>
+        </svg>
+      </div>
+      <img class="full-artwork" id="artwork" alt="" hidden data-tauri-drag-region>
+      <video class="full-video" id="artworkVideo" autoplay loop muted playsinline hidden data-tauri-drag-region></video>
+      <button class="collapse-art-btn" id="collapseArtBtn" title="Collapse artwork" aria-label="Collapse artwork">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 14h6v6M20 10h-6V4M10 14l-6.5 6.5M14 10l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="bottom-fade" aria-hidden="true"></div>
+
+    <section class="lyrics-layer" id="lyricsLayer" aria-label="Lyrics">
+      <div class="lyrics-header" data-tauri-drag-region>
+        <div class="lyrics-thumb-wrap" data-tauri-drag-region>
+          <img class="lyrics-thumb" id="lyricsThumb" alt="" hidden>
+          <div class="lyrics-thumb-placeholder" id="lyricsThumbPlaceholder">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="6" cy="18" r="3" fill="currentColor"/>
+              <circle cx="18" cy="16" r="3" fill="currentColor"/>
+            </svg>
+          </div>
+        </div>
+        <div class="lyrics-header-meta" data-tauri-drag-region>
+          <div class="lyrics-title" id="lyricsTitle">Nothing playing</div>
+          <div class="lyrics-artist" id="lyricsArtist">Start playing music</div>
+        </div>
+        <button class="resync-btn" id="resyncBtn" title="Re-sync lyrics (R)" aria-label="Re-sync lyrics">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 12a8 8 0 0 1-13.7 5.6M4 12a8 8 0 0 1 13.7-5.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M18.5 2.8v4.1h-4.1M5.5 21.2v-4.1h4.1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="lyrics" id="lyrics">
+        <div class="lyrics-inner" id="lyricsInner">
+          <div class="lyrics-message">Lyrics appear here.</div>
+        </div>
+        <div class="provider" id="provider"></div>
+      </div>
+    </section>
+
+    <section class="content" data-tauri-drag-region>
+      <div class="track-info" id="trackInfo" data-tauri-drag-region>
+        <button class="bar-cover" id="barCover" title="Expand artwork" aria-label="Expand artwork">
+          <img id="barCoverImg" alt="" hidden>
+          <span class="bar-cover-placeholder" id="barCoverPlaceholder">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="6" cy="18" r="3" fill="currentColor"/>
+              <circle cx="18" cy="16" r="3" fill="currentColor"/>
+            </svg>
+          </span>
+          <span class="bar-cover-expand" aria-hidden="true">
+            <svg viewBox="0 0 24 24">
+              <path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+          </span>
+        </button>
+        <div class="wave-bars" id="waveBars" aria-hidden="true">
+          <span></span><span></span><span></span><span></span><span></span>
+        </div>
+        <div class="badges-row" data-tauri-drag-region>
+          <button class="source-pill" id="sourcePill" type="button" title="Switch media source" hidden>
+            <svg class="source-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              <circle cx="6" cy="18" r="3" fill="currentColor"/>
+              <circle cx="18" cy="16" r="3" fill="currentColor"/>
+            </svg>
+            <span id="source">—</span>
+          </button>
+          <span class="source-pill motion-pill" id="motionPill" hidden>
+            <svg class="source-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="3.2" fill="currentColor"/>
+              <circle cx="12" cy="12" r="6.8" fill="none" stroke="currentColor" stroke-width="1.6"/>
+              <circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.2 2.4"/>
+            </svg>
+            <span>Motion</span>
+          </span>
+        </div>
+        <div class="title" id="title">Nothing playing</div>
+        <div class="artist" id="artist">Start something in Spotify, a browser, or any player</div>
+      </div>
+
+      <div class="progress-wrap">
+        <div class="bar" id="bar" role="slider" aria-label="Playback position" tabindex="0" title="Click to seek">
+          <div class="fill" id="fill"></div>
+        </div>
+        <div class="times">
+          <span id="elapsed">0:00</span>
+          <span class="scrobble" id="scrobble" title="Last.fm scrobble status"></span>
+          <span id="total">0:00</span>
+        </div>
+      </div>
+
+      <div class="controls" data-tauri-drag-region>
+        <button class="side-btn" id="sideLyricsBtn" title="Lyrics (L)" aria-label="Toggle lyrics" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h10a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 17 17h-5.2l-4.2 3.3c-.5.4-1.1 0-1.1-.6V17H7a2.5 2.5 0 0 1-2.5-2.5v-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M9.5 9.2h.01M14.5 9.2h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <div class="transport" data-tauri-drag-region>
+        <button class="ctrl" id="prevBtn" title="Previous" aria-label="Previous">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M11.6 6.4 3.5 12l8.1 5.6V6.4Zm9 0L12.5 12l8.1 5.6V6.4Z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="ctrl play" id="playBtn" title="Play / pause" aria-label="Play or pause">
+          <svg id="playIcon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7.5 4.8 19.5 12 7.5 19.2V4.8Z" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="ctrl" id="nextBtn" title="Next" aria-label="Next">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12.4 6.4 20.5 12l-8.1 5.6V6.4Zm-9 0L11.5 12l-8.1 5.6V6.4Z" fill="currentColor"/>
+          </svg>
+        </button>
+        </div>
+        <button class="side-btn" id="styleBtn" title="Glass bar" aria-label="Switch player style">
+          <svg id="styleIcon" viewBox="0 0 24 24" aria-hidden="true"></svg>
+        </button>
+      </div>
+
+      <footer class="footer">
+        <button class="footbtn" id="lyricsBtn" title="Lyrics (L)" aria-label="Toggle lyrics" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h10a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 17 17h-5.2l-4.2 3.3c-.5.4-1.1 0-1.1-.6V17H7a2.5 2.5 0 0 1-2.5-2.5v-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M9.5 9.2h.01M14.5 9.2h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button class="footbtn" id="sourceBtn" title="Switch source" aria-label="Switch media source" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9 18V5l12-2v13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="6" cy="18" r="3" fill="currentColor"/>
+            <circle cx="18" cy="16" r="3" fill="currentColor"/>
+          </svg>
+        </button>
+        <button class="footbtn" id="fullscreenBtn" title="Fullscreen (F)" aria-label="Fullscreen player">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="footbtn" id="hideBtn" title="Hide to tray (Esc)" aria-label="Hide to tray">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 12h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </button>
+        <button class="footbtn" id="settingsBtn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 15.2a3.2 3.2 0 1 0 0-6.4 3.2 3.2 0 0 0 0 6.4Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+            <path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l1.7-1.3-1.8-3.1-2 .8a7.7 7.7 0 0 0-2.6-1.5L14.4 3h-3.6l-.3 2.4A7.7 7.7 0 0 0 7.9 6.9l-2-.8-1.8 3.1 1.7 1.3a7.6 7.6 0 0 0 0 3l-1.7 1.3 1.8 3.1 2-.8a7.7 7.7 0 0 0 2.6 1.5l.3 2.4h3.6l.3-2.4a7.7 7.7 0 0 0 2.6-1.5l2 .8 1.8-3.1-1.7-1.3Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <button class="footbtn quit" id="quitBtn" title="Quit Musique" aria-label="Quit Musique">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 3.5v7.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path d="M7.2 6.6a7.5 7.5 0 1 0 9.6 0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </footer>
+    </section>
+
+    <div class="fs-chrome" id="fsChrome">
+      <button class="fs-btn" id="fsCloseBtn" title="Close fullscreen (Esc)" aria-label="Close fullscreen">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+      </button>
+      <button class="fs-btn" id="fsLyricsBtn" title="Lyrics (L)" aria-label="Toggle lyrics" aria-pressed="false" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4.5 5.5A2.5 2.5 0 0 1 7 3h10a2.5 2.5 0 0 1 2.5 2.5v9A2.5 2.5 0 0 1 17 17h-5.2l-4.2 3.3c-.5.4-1.1 0-1.1-.6V17H7a2.5 2.5 0 0 1-2.5-2.5v-9Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+          <path d="M9.5 9.2h.01M14.5 9.2h.01" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="source-popover" id="sourcePopover" role="menu" aria-label="Media sources" hidden>
+      <div class="source-popover-header">Media Sources</div>
+      <div class="source-list" id="sourceList"></div>
+    </div>
+  </div>
+
+  <script src="main.js"></script>
+</body>
+</html>

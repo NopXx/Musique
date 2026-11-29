@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Musique Settings</title>
+  <link rel="stylesheet" href="settings.css">
+</head>
+<body>
+  <main class="page">
+    <header class="head">
+      <div>
+        <h1>Musique</h1>
+        <p class="sub">Windows tray player for Spotify, browsers and any media session.</p>
+      </div>
+      <span class="version">v0.1.0</span>
+    </header>
+
+    <section>
+      <h2>Last.fm</h2>
+
+      <label class="check">
+        <input type="checkbox" id="enabled">
+        <span>Scrobble plays to Last.fm</span>
+      </label>
+
+      <div class="field">
+        <label for="apiKey">API key</label>
+        <input type="text" id="apiKey" spellcheck="false" autocomplete="off" placeholder="32-character API key">
+      </div>
+
+      <div class="field">
+        <label for="apiSecret">Shared secret</label>
+        <input type="password" id="apiSecret" spellcheck="false" autocomplete="off" placeholder="32-character shared secret">
+      </div>
+
+      <p class="help">
+        Create a free API account at
+        <button class="link" id="apiLink">last.fm/api/account/create</button>
+        and paste the key and secret here. They stay on this PC.
+      </p>
+
+      <div class="connection">
+        <span class="status" id="connectionStatus">Not connected</span>
+        <div class="connection-actions">
+          <button class="ghost" id="connectBtn">Connect Last.fm</button>
+          <button class="ghost" id="finishBtn" hidden>Finish</button>
+          <button class="ghost danger" id="disconnectBtn" hidden>Disconnect</button>
+        </div>
+      </div>
+
+      <p class="hint" id="hint" hidden></p>
+      <p class="error" id="error" hidden></p>
+    </section>
+
+    <section>
+      <h2>Scrobbling</h2>
+      <div class="grid">
+        <div class="field">
+          <label for="percent">Scrobble after</label>
+          <div class="input-suffix">
+            <input type="number" id="percent" min="1" max="95" step="1">
+            <span>% of the track</span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="minSeconds">Ignore tracks shorter than</label>
+          <div class="input-suffix">
+            <input type="number" id="minSeconds" min="1" max="600" step="1">
+            <span>seconds</span>
+          </div>
+        </div>
+      </div>
+      <p class="help">Failed scrobbles are queued offline and retried every five minutes.</p>
+    </section>
+
+    <section>
+      <h2>Apple Music Lyrics</h2>
+
+      <div class="field">
+        <label for="appleMusicToken">media-user-token</label>
+        <input type="password" id="appleMusicToken" spellcheck="false" autocomplete="off" placeholder="Paste media-user-token cookie from music.apple.com">
+      </div>
+
+      <div class="grid">
+        <div class="field">
+          <label for="storefront">Storefront</label>
+          <input type="text" id="storefront" spellcheck="false" autocomplete="off" placeholder="th" maxlength="5">
+        </div>
+        <div class="field">
+          <label for="lyricsOffset">Lyrics offset</label>
+          <div class="input-suffix">
+            <input type="number" id="lyricsOffset" min="-5000" max="5000" step="50">
+            <span>ms</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="help">
+        Sign in at <button class="link" id="appleMusicLink">music.apple.com</button>,
+        open DevTools → Application → Cookies → copy <code>media-user-token</code>.
+        Used for word-by-word TTML lyrics; falls back to LRCLIB when empty.
+      </p>
+    </section>
+
+    <section>
+      <h2>Window</h2>
+      <div class="field">
+        <label for="desktopStyle">Player style</label>
+        <select id="desktopStyle">
+          <option value="classic">Classic — tall card</option>
+          <option value="card">Artwork card — square cover, lyrics beside it</option>
+          <option value="compact">Glass bar — compact, with live waveform</option>
+        </select>
+      </div>
+      <label class="check"><input type="checkbox" id="alwaysOnTop"><span>Keep the mini player above other windows</span></label>
+      <label class="check"><input type="checkbox" id="showLyrics"><span>Open with lyrics</span></label>
+      <label class="check"><input type="checkbox" id="startMinimized"><span>Start hidden in the tray</span></label>
+    </section>
+
+    <section>
+      <h2>Sources</h2>
+      <p class="help">
+        Musique reads the Windows media session, so anything that shows up in the
+        volume flyout works: Spotify, Chrome, Edge, Firefox, Media Player, TIDAL,
+        VLC and more. No configuration needed.
+      </p>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span class="saved" id="saved"></span>
+    <button class="primary" id="saveBtn">Save</button>
+  </footer>
+
+  <script src="settings.js"></script>
+</body>
+</html>
